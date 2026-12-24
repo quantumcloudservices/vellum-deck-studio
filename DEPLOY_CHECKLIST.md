@@ -8,7 +8,7 @@
 - [ ] *(Optional)* **Enable Email/Password Provider** on the same screen
 - [ ] **Authorized Domains** — Authentication → Settings → Authorized domains:
   - Keep `localhost` and `sigil-mtg-vault.firebaseapp.com`
-  - **Add `<your-github-username>.github.io`** (required for Google Sign-In on GitHub Pages!)
+  - **Add `quantumcloudservices.github.io`** (required for Google Sign-In on GitHub Pages!)
   - *(Add any custom domain later too)*
 - [ ] **Google Cloud OAuth Consent Screen** (for public users outside your account):
   - Set App Name: `Vellum Deck Studio`, Support Email, App Icon, Privacy Policy URL, and Terms URL
@@ -28,7 +28,7 @@ In GitHub repo → **Settings → Secrets and variables → Actions → Variable
 Enable **Settings → Pages → Source: GitHub Actions**. Every push to `main` deploys automatically.
 
 ## 3. Static-Host Notes & Optional Services
-- **PvP Online Relay:** GitHub Pages serves static files only. To play PvP over the internet outside your home Wi-Fi, deploy `relay-server.mjs` to a free Node host (Render / Fly.io / Railway) with `CORS_ORIGIN=https://<your-github-username>.github.io` and paste its URL inside Playtest Lobby → Relay Server.
+- **PvP Online Relay:** GitHub Pages serves static files only. To play PvP over the internet outside your home Wi-Fi, deploy `relay-server.mjs` to a free Node host (Render / Fly.io / Railway) with `CORS_ORIGIN=https://quantumcloudservices.github.io` and paste its URL inside Playtest Lobby → Relay Server.
 - **Combat Caster TTS:** The local Python `edge-tts` `/__caster/tts` route only exists in local Vite dev. On public static hosting, users can switch Caster Voice Studio to OpenAI or ElevenLabs (or keep Arena SFX + subtitles).
 - **Legal / WotC Fan Content Policy:** Add a concise footer disclaimer stating Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy (not approved/endorsed by Wizards).
 - **Scryfall Attribution:** Include a visible credit/link to Scryfall API data & market pricing snapshots.
