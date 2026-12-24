@@ -1,0 +1,2047 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  LayoutDashboard,
+  Library,
+  Layers,
+  Play,
+  ShoppingBag,
+  Search,
+  Sun,
+  Moon,
+  RotateCcw,
+  Check,
+  Plus,
+  Wand2,
+  Share2,
+  ScanLine,
+  Download,
+  X,
+  Compass,
+} from 'lucide-react';
+import {
+  CARD_CATALOG,
+  INITIAL_BINDERS,
+  INITIAL_COLLECTION,
+  INITIAL_DECKS,
+  INITIAL_WISHLIST,
+} from './data/seedData.js';
+import {
+  downloadTextFile,
+  hydrateCardsFromScryfall,
+  loadScryfallCache,
+} from './services/scryfall.js';
+import { VellumMark } from './components/ManaSymbols.jsx';
+import { CardInspectorModal } from './components/CardInspectorModal.jsx';
+import { AddCardModal } from './components/AddCardModal.jsx';
+import { ImportExportModal } from './components/ImportExportModal.jsx';
+import { CommandPalette } from './components/CommandPalette.jsx';
+import { AccountModal } from './components/AccountModal.jsx';
+import { ErrorBoundary } from './components/ErrorBoundary.jsx';
+import {
+  buildVaultBackup,
+  createLocalAccount,
+  getActiveAccountId,
+  getDeviceId,
+  loadAccounts,
+  loadAccountVault,
+  parseVaultBackup,
+  renameAccount,
+  saveAccountVault,
+  setActiveAccountId,
+} from './services/accountService.js';
+import { OverviewView } from './views/OverviewView.jsx';
+import { CollectionView } from './views/CollectionView.jsx';
+import { ScannerView } from './views/ScannerView.jsx';
+import { DecksView } from './views/DecksView.jsx';
+import { SmartDeckView } from './views/SmartDeckView.jsx';
+import { PlaytestView } from './views/PlaytestView.jsx';
+import { TradeListView, decodeTradePayload } from './views/TradeListView.jsx';
+import { BuyListView } from './views/BuyListView.jsx';
+import { AtlasView } from './views/AtlasView.jsx';
+import {
+  buildPlayableAtlasDeck,
+  suggestAtlasCategory,
+  suggestAtlasDeckMark,
+} from './services/atlasEngine.js';
+import { parseInviteHash } from './services/pvpSession.js';
+import {
+  clearFirebaseConfig,
+  getFirebaseConfig,
+  isFirebaseEnvConfigured,
+  pullVaultFromFirestore,
+  pushVaultToFirestore,
+  saveFirebaseConfig,
+  signInWithEmailFirebase,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from './services/firebaseService.js';
+
+const STORAGE_KEY = 'sigil_mtg_state_v1';
+
+function loadPersistedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+const NAV_ITEMS = [
+  { id: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard },
+  { id: 'collection', label: 'Collection', short: 'Vault', icon: Library },
+  { id: 'scanner', label: 'Scanner', short: 'Scan', icon: ScanLine },
+  { id: 'decks', label: 'Decks', short: 'Decks', icon: Layers },
+  { id: 'atlas', label: 'Atlas', short: 'Atlas', icon: Compass },
+  { id: 'smartbrew', label: 'Smart Brew', short: 'Brew', icon: Wand2 },
+  { id: 'playtest', label: 'Playtest', short: 'Play', icon: Play },
+  { id: 'tradelist', label: 'Trade List', short: 'Trade', icon: Share2 },
+  { id: 'buylist', label: 'Buy List', short: 'Buy', icon: ShoppingBag },
+];
+
+export default function App() {
+  const deviceId = useMemo(() => getDeviceId(), []);
+  const [accounts, setAccounts] = useState(() => loadAccounts());
+  const [activeAccountId, setActiveAcctId] = useState(() => getActiveAccountId());
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.id === activeAccountId) || accounts[0],
+    [accounts, activeAccountId]
+  );
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [firebaseConfig, setFirebaseConfig] = useState(() => getFirebaseConfig());
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [firebaseBusy, setFirebaseBusy] = useState(false);
+
+  const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
+  const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
+  const initialRoute = useMemo(() => {
+    if (initialShared) return 'tradelist';
+    const h = window.location.hash;
+    if (parseInviteHash(h)) return 'playtest';
+    if (h === '#scan') return 'scanner';
+    if (h === '#brew') return 'smartbrew';
+    if (h === '#collection') return 'collection';
+    if (h === '#atlas') return 'atlas';
+    if (initial?.lastView && NAV_ITEMS.some((n) => n.id === initial.lastView)) {
+      return initial.lastView;
+    }
+    return 'overview';
+  }, [initialShared, initial]);
+
+  const [view, setView] = useState(initialRoute);
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(
+    () => window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true
+  );
+  const [sharedTrade, setSharedTrade] = useState(initialShared);
+  const [darkMode, setDarkMode] = useState(initial?.darkMode ?? false);
+  const [currency, setCurrency] = useState(initial?.currency ?? 'USD');
+  const [binders, setBinders] = useState(initial?.binders ?? INITIAL_BINDERS);
+  const [collection, setCollection] = useState(initial?.collection ?? INITIAL_COLLECTION);
+  const [decks, setDecks] = useState(initial?.decks ?? INITIAL_DECKS);
+  const [wishlist, setWishlist] = useState(initial?.wishlist ?? INITIAL_WISHLIST);
+  const [atlasPool, setAtlasPool] = useState(initial?.atlasPool ?? []);
+  const [atlasDecks, setAtlasDecks] = useState(initial?.atlasDecks ?? []);
+  const [atlasLoadedState, setAtlasLoadedState] = useState(initial?.atlasLoadedState ?? {});
+  const [atlasPlaytestDeck, setAtlasPlaytestDeck] = useState(null);
+  const [customCatalog, setCustomCatalog] = useState(initial?.customCatalog ?? {});
+
+  const [scryfallCache, setScryfallCache] = useState(() => loadScryfallCache());
+  const [syncState, setSyncState] = useState('syncing'); // 'syncing' | 'ready' | 'offline'
+
+  const [activeDeckId, setActiveDeckId] = useState(null);
+  const [playtestDeckId, setPlaytestDeckId] = useState(INITIAL_DECKS[0].id);
+  const [inCombatMode, setInCombatMode] = useState(false);
+  const [buyListScope, setBuyListScope] = useState('all');
+
+  const [inspectingCard, setInspectingCard] = useState(null);
+  const [addModal, setAddModal] = useState({ open: false, mode: 'collection', deckId: null });
+  const [createDeckOpen, setCreateDeckOpen] = useState(false);
+  const [importExportModal, setImportExportModal] = useState({
+    open: false,
+    target: 'collection',
+    tab: 'import',
+    deckId: null,
+    exportEntries: null,
+    exportLabel: null,
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const notify = useCallback((message) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Apply light/dark theme class on root
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  // Lock body scroll only while full-screen Combat Mode is active (prevents iOS standalone PWA blank offset)
+  useEffect(() => {
+    if (view === 'playtest' && inCombatMode) {
+      document.body.style.overflow = 'hidden';
+      window.scrollTo(0, 0);
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [view, inCombatMode]);
+
+  // Expose active currency for instant formatter switching
+  useEffect(() => {
+    window.__SIGIL_CURRENCY = currency;
+  }, [currency]);
+
+  // Persist user vault state scoped to the active local account (+ IndexedDB mirror & quota alert)
+  useEffect(() => {
+    const res = saveAccountVault(activeAccountId, {
+      darkMode,
+      currency,
+      binders,
+      collection,
+      decks,
+      wishlist,
+      atlasPool,
+      atlasDecks,
+      atlasLoadedState,
+      customCatalog,
+      lastView: view,
+    });
+    if (res?.quotaExceeded) {
+      notify('Local storage full — export a Vault Backup (.json) from Accounts to avoid losing changes!');
+    }
+  }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, customCatalog, view]);
+
+  // Subscribe to Firebase Spark auth state whenever configured
+  useEffect(() => {
+    let unsub = () => {};
+    let alive = true;
+    subscribeFirebaseAuth((u) => {
+      if (alive) setFirebaseUser(u);
+    })
+      .then((fn) => {
+        if (alive && typeof fn === 'function') unsub = fn;
+        else if (typeof fn === 'function') fn();
+      })
+      .catch(() => {
+        if (alive) setFirebaseUser(null);
+      });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [firebaseConfig?.projectId]);
+
+  const handleConfigureFirebase = (cfg) => {
+    const clean = saveFirebaseConfig(cfg);
+    setFirebaseConfig(clean);
+    notify(`Connected Firebase project "${clean.projectId}" (Spark Free Tier)`);
+  };
+
+  const handleDisconnectFirebase = async () => {
+    try {
+      await signOutFirebase();
+    } catch {
+      // ignore
+    }
+    clearFirebaseConfig();
+    setFirebaseUser(null);
+    setFirebaseConfig(null);
+    notify('Disconnected Firebase config — back to local device vault.');
+  };
+
+  const handleGoogleSignIn = async () => {
+    setFirebaseBusy(true);
+    try {
+      const user = await signInWithGoogleFirebase();
+      if (!user) return; // redirect flow triggered
+      const label = user.displayName || user.email || 'Planeswalker';
+      try {
+        const existing = await pullVaultFromFirestore(user.uid);
+        if (existing) {
+          notify(`Welcome back, ${label}! Cloud vault found (${existing.decks?.length || 0} decks) — click Pull Vault to load.`);
+        } else {
+          notify(`Welcome, ${label}! Account created — click Push Vault in Accounts to save your decks to Google Cloud.`);
+        }
+      } catch {
+        notify(`Signed in as ${label} via Google`);
+      }
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email, password, createNew) => {
+    setFirebaseBusy(true);
+    try {
+      await signInWithEmailFirebase(email, password, createNew);
+      notify(createNew ? 'Created Firebase account' : 'Signed in via Firebase');
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    setFirebaseBusy(true);
+    try {
+      await signOutFirebase();
+      notify('Signed out of Firebase Cloud');
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handlePushCloudVault = async () => {
+    if (!firebaseUser) return;
+    setFirebaseBusy(true);
+    try {
+      await pushVaultToFirestore(firebaseUser.uid, {
+        darkMode,
+        currency,
+        binders,
+        collection,
+        decks,
+        wishlist,
+        atlasPool,
+        atlasDecks,
+        atlasLoadedState,
+        customCatalog,
+      });
+      notify(`Pushed vault to Firestore (${collection.length} entries, ${decks.length} decks)`);
+    } catch (err) {
+      notify(err?.message || 'Cloud push failed — check firestore.rules & Spark quota.');
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handlePullCloudVault = async () => {
+    if (!firebaseUser) return;
+    setFirebaseBusy(true);
+    try {
+      const data = await pullVaultFromFirestore(firebaseUser.uid);
+      if (!data) {
+        notify('No cloud vault saved yet — push your local vault first.');
+        return;
+      }
+      if (Array.isArray(data.binders) && data.binders.length) setBinders(data.binders);
+      if (Array.isArray(data.collection)) setCollection(data.collection);
+      if (Array.isArray(data.decks)) {
+        setDecks(data.decks);
+        if (data.decks[0]?.id) setPlaytestDeckId(data.decks[0].id);
+      }
+      if (Array.isArray(data.wishlist)) setWishlist(data.wishlist);
+      if (Array.isArray(data.atlasPool)) setAtlasPool(data.atlasPool);
+      if (Array.isArray(data.atlasDecks)) setAtlasDecks(data.atlasDecks);
+      if (data.atlasLoadedState && typeof data.atlasLoadedState === 'object') {
+        setAtlasLoadedState(data.atlasLoadedState);
+      }
+      if (data.customCatalog && typeof data.customCatalog === 'object') {
+        setCustomCatalog((prev) => ({ ...prev, ...data.customCatalog }));
+      }
+      notify(`Pulled vault from Firestore (${data.collection?.length || 0} entries, ${data.decks?.length || 0} decks)`);
+      setAccountModalOpen(false);
+    } catch (err) {
+      notify(err?.message || 'Cloud pull failed.');
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleExportVaultBackup = () => {
+    const backup = buildVaultBackup(activeAccount, {
+      collection,
+      binders,
+      decks,
+      wishlist,
+      atlasPool,
+      atlasDecks,
+      atlasLoadedState,
+      customCatalog,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    const safeName = (activeAccount?.name || 'player').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadTextFile(
+      `vellum-vault-${safeName}-${stamp}.json`,
+      JSON.stringify(backup, null, 2),
+      'application/json;charset=utf-8'
+    );
+    notify(`Exported full vault backup (${collection.length} entries, ${decks.length} decks, ${atlasDecks.length} Atlas decks)`);
+  };
+
+  const handleRestoreVaultBackup = (jsonText) => {
+    const res = parseVaultBackup(jsonText);
+    if (!res.ok) {
+      notify(res.error || 'Invalid backup file.');
+      return;
+    }
+    const {
+      collection: col,
+      binders: bnd,
+      decks: dks,
+      wishlist: wl,
+      atlasPool: ap,
+      atlasDecks: ad,
+      atlasLoadedState: als,
+      customCatalog: cat,
+    } = res.data;
+    if (bnd.length) setBinders(bnd);
+    setCollection(col);
+    setDecks(dks);
+    setWishlist(wl);
+    setAtlasPool(ap || []);
+    setAtlasDecks(ad || []);
+    setAtlasLoadedState(als || {});
+    setCustomCatalog((prev) => ({ ...prev, ...cat }));
+    if (dks[0]?.id) setPlaytestDeckId(dks[0].id);
+    setAccountModalOpen(false);
+    notify(`Restored vault backup (${col.length} entries, ${dks.length} decks, ${(ad || []).length} Atlas decks)`);
+  };
+
+  const loadVaultIntoState = useCallback((acctId, isBrandNew = false) => {
+    const saved = loadAccountVault(acctId);
+    if (saved) {
+      setBinders(saved.binders ?? INITIAL_BINDERS);
+      setCollection(saved.collection ?? []);
+      setDecks(saved.decks ?? []);
+      setWishlist(saved.wishlist ?? []);
+      setAtlasPool(saved.atlasPool ?? []);
+      setAtlasDecks(saved.atlasDecks ?? []);
+      setAtlasLoadedState(saved.atlasLoadedState ?? {});
+      setCustomCatalog(saved.customCatalog ?? {});
+      setActiveDeckId(null);
+      if (saved.decks?.[0]?.id) setPlaytestDeckId(saved.decks[0].id);
+    } else if (isBrandNew) {
+      setBinders([
+        { id: `binder-${Date.now()}`, name: 'Staples', description: 'Personal vault', color: '#2864a8', tradable: false },
+      ]);
+      setCollection([]);
+      setDecks([]);
+      setWishlist([]);
+      setAtlasPool([]);
+      setAtlasDecks([]);
+      setAtlasLoadedState({});
+      setCustomCatalog({});
+      setActiveDeckId(null);
+    }
+  }, []);
+
+  const handleSwitchAccount = useCallback(
+    (nextId) => {
+      setActiveAccountId(nextId);
+      setActiveAcctId(nextId);
+      loadVaultIntoState(nextId, false);
+      const target = accounts.find((a) => a.id === nextId);
+      notify(`Switched to ${target?.name || 'account'}`);
+    },
+    [accounts, loadVaultIntoState, notify]
+  );
+
+  const handleCreateLocalAccount = useCallback(
+    ({ name, email, provider }) => {
+      const { account, accounts: nextList } = createLocalAccount({ name, email, provider });
+      setAccounts(nextList);
+      setActiveAcctId(account.id);
+      loadVaultIntoState(account.id, true);
+      notify(`Created isolated local vault for "${account.name}"`);
+    },
+    [loadVaultIntoState, notify]
+  );
+
+  const handleRenameLocalAccount = useCallback((id, nextName) => {
+    const nextList = renameAccount(id, nextName);
+    setAccounts(nextList);
+  }, []);
+
+  // React to #trade=... share links dynamically
+  useEffect(() => {
+    const onHash = () => {
+      const decoded = decodeTradePayload(window.location.hash);
+      if (decoded) {
+        setSharedTrade(decoded);
+        setView('tradelist');
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Capture browser PWA install prompt (Chrome/Edge/Android)
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onInstalled = () => {
+      setIsInstalled(true);
+      setInstallPromptEvent(null);
+      notify('Vellum Deck Studio installed to your device');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [notify]);
+
+  const handleInstallClick = async () => {
+    if (installPromptEvent) {
+      installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setIsInstalled(true);
+        setInstallPromptEvent(null);
+      }
+    } else {
+      setShowInstallModal(true);
+    }
+  };
+
+  // Keyboard shortcut: Cmd/Ctrl + K
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Build seed lookup map
+  const seedMap = useMemo(() => {
+    const m = {};
+    for (const c of CARD_CATALOG) m[c.name] = c;
+    return m;
+  }, []);
+
+  // Hydrate all known card names from Scryfall in 1-2 batched requests
+  useEffect(() => {
+    let cancelled = false;
+    const allNames = new Set([
+      ...CARD_CATALOG.map((c) => c.name),
+      ...collection.map((e) => e.name),
+      ...wishlist.map((w) => w.name),
+      ...decks.flatMap((d) => d.cards.map((c) => c.name)),
+    ]);
+
+    hydrateCardsFromScryfall([...allNames], scryfallCache).then((updated) => {
+      if (cancelled) return;
+      setScryfallCache(updated);
+      const anyArt = Object.values(updated).some((v) => v?.imageNormal);
+      setSyncState(anyArt ? 'ready' : 'offline');
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const getCard = useCallback(
+    (name) => {
+      const seed = seedMap[name] || customCatalog[name] || {};
+      const live = scryfallCache[name] || {};
+      return {
+        name,
+        manaCost: live.manaCost ?? seed.manaCost ?? '',
+        cmc: live.cmc ?? seed.cmc ?? 0,
+        colors: live.colors?.length ? live.colors : seed.colors ?? [],
+        colorIdentity: live.colorIdentity?.length ? live.colorIdentity : seed.colorIdentity ?? [],
+        typeLine: live.typeLine ?? seed.typeLine ?? 'Card',
+        superType: live.superType ?? seed.superType ?? 'Other',
+        rarity: live.rarity ?? seed.rarity ?? 'common',
+        set: live.set ?? seed.set ?? 'MTG',
+        setName: live.setName ?? seed.setName ?? '',
+        collectorNumber: live.collectorNumber ?? seed.collectorNumber ?? '',
+        oracleText: live.oracleText ?? seed.oracleText ?? '',
+        power: live.power ?? seed.power ?? null,
+        toughness: live.toughness ?? seed.toughness ?? null,
+        loyalty: live.loyalty ?? seed.loyalty ?? null,
+        defense: live.defense ?? seed.defense ?? null,
+        usd: live.usd ?? seed.usd ?? 0,
+        usdFoil: live.usdFoil ?? seed.usdFoil,
+        legalities: { ...(seed.legalities || {}), ...(live.legalities || {}) },
+        imageNormal: live.imageNormal ?? null,
+        imageSmall: live.imageSmall ?? null,
+        imageArtCrop: live.imageArtCrop ?? null,
+        artist: live.artist ?? null,
+        scryfallUri: live.scryfallUri ?? null,
+      };
+    },
+    [seedMap, customCatalog, scryfallCache]
+  );
+
+  // Owned quantities lookup map
+  const ownedMap = useMemo(() => {
+    const m = {};
+    for (const e of collection) {
+      m[e.name] = (m[e.name] || 0) + e.qty;
+    }
+    return m;
+  }, [collection]);
+
+  // Missing cards across all decks (for badges)
+  const totalMissingCount = useMemo(() => {
+    const need = {};
+    for (const d of decks) {
+      for (const c of d.cards) {
+        if (c.board === 'sideboard' || c.proxy) continue;
+        const miss = Math.max(0, c.qty - (ownedMap[c.name] || 0));
+        if (miss > 0) need[c.name] = Math.max(need[c.name] || 0, miss);
+      }
+    }
+    return Object.values(need).reduce((a, b) => a + b, 0);
+  }, [decks, ownedMap]);
+
+  const combinedCatalog = useMemo(() => {
+    const byName = new Map();
+    for (const c of CARD_CATALOG) byName.set(c.name, c);
+    for (const [k, v] of Object.entries(customCatalog)) byName.set(k, v);
+    return [...byName.values()];
+  }, [customCatalog]);
+
+  const handleSelectPrint = useCallback((print) => {
+    if (!print?.name) return;
+    setCustomCatalog((prev) => ({ ...prev, [print.name]: print }));
+    setScryfallCache((prev) => ({ ...prev, [print.name]: print }));
+  }, []);
+
+  const cacheDiscoveredCards = useCallback((cards) => {
+    if (!cards?.length) return;
+    setCustomCatalog((prev) => {
+      const next = { ...prev };
+      for (const c of cards) next[c.name] = c;
+      return next;
+    });
+    setScryfallCache((prev) => {
+      const next = { ...prev };
+      for (const c of cards) next[c.name] = c;
+      return next;
+    });
+  }, []);
+
+  // --- Mutations ---
+  const handleAddCollectionEntry = useCallback(
+    (name, opts = {}) => {
+      const qty = opts.qty || 1;
+      const foil = Boolean(opts.foil);
+      const condition = opts.condition || 'NM';
+      const binder = opts.binder || 'Staples';
+
+      setCollection((prev) => {
+        const idx = prev.findIndex(
+          (e) =>
+            e.name === name &&
+            e.foil === foil &&
+            e.condition === condition &&
+            e.binder === binder
+        );
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], qty: copy[idx].qty + qty };
+          return copy;
+        }
+        return [
+          {
+            id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            qty,
+            foil,
+            condition,
+            binder,
+            favorite: false,
+            addedAt: new Date().toISOString().slice(0, 10),
+          },
+          ...prev,
+        ];
+      });
+      notify(`Added ${qty}× ${name} to ${binder}`);
+    },
+    [notify]
+  );
+
+  const handleUpdateCollectionEntry = useCallback((id, patch) => {
+    setCollection((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, ...patch } : e))
+    );
+  }, []);
+
+  const handleImportCollectionEntries = useCallback(
+    (entries) => {
+      if (!entries?.length) return;
+      const palette = ['#2864a8', '#6f5a8a', '#c7a24b', '#c44a32', '#7c8087'];
+
+      // Create any new binders referenced in the imported file automatically
+      setBinders((prev) => {
+        const existingLower = new Set(prev.map((b) => b.name.toLowerCase()));
+        const additions = [];
+        for (const e of entries) {
+          const bName = (e.binder || '').trim();
+          if (!bName || existingLower.has(bName.toLowerCase())) continue;
+          existingLower.add(bName.toLowerCase());
+          additions.push({
+            id: `binder-${Date.now()}-${additions.length}`,
+            name: bName,
+            description: 'Created from import',
+            color: palette[(prev.length + additions.length) % palette.length],
+            tradable: false,
+          });
+        }
+        return additions.length ? [...prev, ...additions] : prev;
+      });
+
+      setCollection((prev) => {
+        const next = [...prev];
+        for (const e of entries) {
+          const qty = Math.max(1, e.qty || 1);
+          const foil = Boolean(e.foil);
+          const condition = e.condition || 'NM';
+          const binder = e.binder || binders[0]?.name || 'Staples';
+          const idx = next.findIndex(
+            (x) =>
+              x.name.toLowerCase() === e.name.toLowerCase() &&
+              Boolean(x.foil) === foil &&
+              x.condition === condition &&
+              (x.binder || '').toLowerCase() === binder.toLowerCase()
+          );
+          if (idx >= 0) {
+            next[idx] = { ...next[idx], qty: next[idx].qty + qty };
+          } else {
+            next.unshift({
+              id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              name: e.name,
+              qty,
+              foil,
+              condition,
+              binder,
+              favorite: false,
+              addedAt: new Date().toISOString().slice(0, 10),
+            });
+          }
+        }
+        return next;
+      });
+
+      const total = entries.reduce((s, e) => s + (e.qty || 1), 0);
+      notify(`Imported ${total} ${total === 1 ? 'card' : 'cards'} into Collection`);
+    },
+    [binders, notify]
+  );
+
+  const handleImportDeckEntries = useCallback(
+    ({ mode, targetDeckId, name, format, folder, entries, updatedCache }) => {
+      if (!entries?.length) return;
+      const total = entries.reduce((s, e) => s + (e.qty || 1), 0);
+
+      if (mode === 'existing' && targetDeckId) {
+        setDecks((prev) =>
+          prev.map((d) => {
+            if (d.id !== targetDeckId) return d;
+            const nextCards = [...d.cards];
+            for (const e of entries) {
+              const board = e.board || 'main';
+              const idx = nextCards.findIndex(
+                (c) => c.name.toLowerCase() === e.name.toLowerCase() && c.board === board
+              );
+              if (idx >= 0) {
+                nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + (e.qty || 1) };
+              } else {
+                nextCards.push({
+                  name: e.name,
+                  qty: Math.max(1, e.qty || 1),
+                  board,
+                  proxy: Boolean(e.proxy),
+                });
+              }
+            }
+            return {
+              ...d,
+              updatedAt: new Date().toISOString().slice(0, 10),
+              coverCard: d.coverCard || entries[0]?.name || null,
+              cards: nextCards,
+            };
+          })
+        );
+        const dest = decks.find((d) => d.id === targetDeckId);
+        setActiveDeckId(targetDeckId);
+        setView('decks');
+        notify(`Imported ${total} ${total === 1 ? 'card' : 'cards'} into "${dest?.name || 'deck'}"`);
+        return;
+      }
+
+      const cmdr = entries.find((c) => c.board === 'commander')?.name || null;
+      const colorSet = new Set();
+      for (const entry of entries) {
+        const card = entry._card || updatedCache?.[entry.name];
+        (card?.colorIdentity || []).forEach((c) => colorSet.add(c));
+      }
+      const newDeck = {
+        id: `deck-${Date.now()}`,
+        name: name || (cmdr ? `${cmdr.split(',')[0]} Brew` : 'Imported Deck'),
+        subtitle: `Imported · ${total} cards`,
+        format: format || 'Commander',
+        folder: folder || 'Brewing',
+        commander: cmdr,
+        coverCard: cmdr || entries[0]?.name || null,
+        colors: colorSet.size ? [...colorSet] : ['C'],
+        updatedAt: new Date().toISOString().slice(0, 10),
+        cards: entries.map((e) => ({
+          name: e.name,
+          qty: Math.max(1, e.qty || 1),
+          board: e.board || 'main',
+          proxy: Boolean(e.proxy),
+        })),
+      };
+      setDecks((prev) => [newDeck, ...prev]);
+      setActiveDeckId(newDeck.id);
+      setView('decks');
+      notify(`Imported "${newDeck.name}" (${total} cards)`);
+    },
+    [decks, notify]
+  );
+
+  const handleDeleteCollectionEntry = useCallback(
+    (id) => {
+      setCollection((prev) => prev.filter((e) => e.id !== id));
+      notify('Removed entry from collection');
+    },
+    [notify]
+  );
+
+  const handleAddCardToDeck = useCallback(
+    (deckId, cardName, qty = 1, board = 'main') => {
+      setDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== deckId) return d;
+          const idx = d.cards.findIndex((c) => c.name === cardName && c.board === board);
+          let nextCards;
+          if (idx >= 0) {
+            nextCards = [...d.cards];
+            nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + qty };
+          } else {
+            nextCards = [...d.cards, { name: cardName, qty, board, proxy: false }];
+          }
+          return {
+            ...d,
+            updatedAt: new Date().toISOString().slice(0, 10),
+            coverCard: d.coverCard || cardName,
+            cards: nextCards,
+          };
+        })
+      );
+      const target = decks.find((d) => d.id === deckId);
+      notify(`Added ${qty}× ${cardName} to ${target?.name || 'deck'}`);
+    },
+    [decks, notify]
+  );
+
+  const handleUpdateDeckCardQty = useCallback((deckId, cardName, board, delta) => {
+    setDecks((prev) =>
+      prev.map((d) => {
+        if (d.id !== deckId) return d;
+        const nextCards = d.cards
+          .map((c) => {
+            if (c.name !== cardName || c.board !== board) return c;
+            return { ...c, qty: c.qty + delta };
+          })
+          .filter((c) => c.qty > 0);
+        return { ...d, cards: nextCards };
+      })
+    );
+  }, []);
+
+  const handleToggleDeckCardProxy = useCallback((deckId, cardName, board) => {
+    setDecks((prev) =>
+      prev.map((d) => {
+        if (d.id !== deckId) return d;
+        return {
+          ...d,
+          cards: d.cards.map((c) =>
+            c.name === cardName && c.board === board ? { ...c, proxy: !c.proxy } : c
+          ),
+        };
+      })
+    );
+  }, []);
+
+  const handleMoveDeckCardBoard = useCallback((deckId, cardName, fromBoard, toBoard) => {
+    setDecks((prev) =>
+      prev.map((d) => {
+        if (d.id !== deckId) return d;
+        const item = d.cards.find((c) => c.name === cardName && c.board === fromBoard);
+        if (!item) return d;
+        const without = d.cards.filter((c) => !(c.name === cardName && c.board === fromBoard));
+        const destIdx = without.findIndex((c) => c.name === cardName && c.board === toBoard);
+        if (destIdx >= 0) {
+          without[destIdx] = { ...without[destIdx], qty: without[destIdx].qty + item.qty };
+        } else {
+          without.push({ ...item, board: toBoard });
+        }
+        return { ...d, cards: without };
+      })
+    );
+  }, []);
+
+  const handleCreateDeck = useCallback(
+    ({ name, subtitle, format, colors }) => {
+      const id = `deck-${Date.now()}`;
+      const newDeck = {
+        id,
+        name,
+        subtitle,
+        format,
+        commander: null,
+        coverCard: null,
+        colors: colors.length ? colors : ['C'],
+        updatedAt: new Date().toISOString().slice(0, 10),
+        cards: [],
+      };
+      setDecks((prev) => [newDeck, ...prev]);
+      setActiveDeckId(id);
+      setView('decks');
+      notify(`Created deck "${name}"`);
+    },
+    [notify]
+  );
+
+  const handleDeleteDeck = useCallback(
+    (id) => {
+      setDecks((prev) => prev.filter((d) => d.id !== id));
+      if (activeDeckId === id) setActiveDeckId(null);
+      notify('Deleted deck');
+    },
+    [activeDeckId, notify]
+  );
+
+  const handleAddToWishlist = useCallback(
+    (name, qty = 1) => {
+      setWishlist((prev) => {
+        const idx = prev.findIndex((w) => w.name === name);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], qty: copy[idx].qty + qty };
+          return copy;
+        }
+        return [{ name, qty, priority: 'Medium', note: '' }, ...prev];
+      });
+      notify(`Added ${name} to Buy List`);
+    },
+    [notify]
+  );
+
+  const handleUpdateWishlistQty = useCallback((name, qty) => {
+    setWishlist((prev) => prev.map((w) => (w.name === name ? { ...w, qty } : w)));
+  }, []);
+
+  const handleRemoveWishlist = useCallback((name) => {
+    setWishlist((prev) => prev.filter((w) => w.name !== name));
+  }, []);
+
+  // --- Atlas Independent Shared-Staple Mutations ---
+  const handleAddToAtlasPool = useCallback(
+    (cardOrName, qty = 1, opts = {}) => {
+      const card = typeof cardOrName === 'string' ? getCard(cardOrName) : cardOrName;
+      const name = card?.name || String(cardOrName);
+      const safeQty = Math.max(1, Number(qty) || 1);
+      setAtlasPool((prev) => {
+        const idx = prev.findIndex((p) => p.name === name);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], qty: Math.max(1, (copy[idx].qty || 1) + (opts.replaceQty ? 0 : safeQty)) };
+          return copy;
+        }
+        return [
+          ...prev,
+          {
+            id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            qty: safeQty,
+            category: opts.category || suggestAtlasCategory(card),
+            addedAt: new Date().toISOString().slice(0, 10),
+          },
+        ];
+      });
+      if (!opts.skipCollection) {
+        const targetBinder = opts.binder || 'Atlas Pool';
+        if (targetBinder === 'Atlas Pool') {
+          setBinders((prev) =>
+            prev.some((b) => b.name === 'Atlas Pool')
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: 'binder-atlas-pool',
+                    name: 'Atlas Pool',
+                    description: 'Shared staples across Atlas decks',
+                    color: '#d8a962',
+                    tradable: false,
+                  },
+                ]
+          );
+        }
+        handleAddCollectionEntry(name, {
+          qty: safeQty,
+          foil: Boolean(opts.foil),
+          condition: opts.condition || 'NM',
+          binder: targetBinder,
+        });
+      }
+      notify(`Added ${safeQty}× ${name} to Atlas Global Pool`);
+    },
+    [getCard, handleAddCollectionEntry, notify]
+  );
+
+  const handleUpdateAtlasPoolEntry = useCallback((name, patch) => {
+    setAtlasPool((prev) => prev.map((e) => (e.name === name ? { ...e, ...patch } : e)));
+  }, []);
+
+  const handleRemoveAtlasPoolEntry = useCallback(
+    (name) => {
+      setAtlasPool((prev) => prev.filter((e) => e.name !== name));
+      setAtlasDecks((prev) =>
+        prev.map((d) => ({
+          ...d,
+          poolCards: (d.poolCards || []).filter((c) => c.name !== name),
+        }))
+      );
+      setAtlasLoadedState((prev) => {
+        const copy = { ...prev };
+        delete copy[name];
+        return copy;
+      });
+      notify(`Removed ${name} from Atlas Global Pool (kept in Collection)`);
+    },
+    [notify]
+  );
+
+  const handleCreateAtlasDeck = useCallback(
+    ({ name, format = 'Commander', color, markStyle }) => {
+      const id = `atlas-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      setAtlasDecks((prev) => {
+        const sug = suggestAtlasDeckMark(prev);
+        return [
+          ...prev,
+          {
+            id,
+            name,
+            format,
+            commander: null,
+            color: color || sug.color,
+            markStyle: markStyle || sug.markStyle,
+            markSlot: prev.length,
+            coreCards: [],
+            poolCards: [],
+            createdAt: new Date().toISOString().slice(0, 10),
+          },
+        ];
+      });
+      notify(`Created Atlas Deck "${name}"`);
+      return id;
+    },
+    [notify]
+  );
+
+  const handleUpdateAtlasDeck = useCallback((id, patch) => {
+    setAtlasDecks((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+  }, []);
+
+  const handleDeleteAtlasDeck = useCallback(
+    (id) => {
+      setAtlasDecks((prev) => prev.filter((d) => d.id !== id));
+      setAtlasLoadedState((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(next)) {
+          if (v === id) delete next[k];
+        }
+        return next;
+      });
+      notify('Deleted Atlas Deck');
+    },
+    [notify]
+  );
+
+  const handleAddCoreCardToAtlasDeck = useCallback(
+    (atlasDeckId, cardOrName, qty = 1, opts = {}) => {
+      const name = typeof cardOrName === 'string' ? cardOrName : cardOrName?.name;
+      if (!name || !atlasDeckId) return;
+      const safeQty = Math.max(1, Number(qty) || 1);
+      setAtlasDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== atlasDeckId) return d;
+          const idx = (d.coreCards || []).findIndex((c) => c.name === name);
+          const nextCore = [...(d.coreCards || [])];
+          if (idx >= 0) nextCore[idx] = { ...nextCore[idx], qty: (nextCore[idx].qty || 1) + safeQty };
+          else nextCore.push({ name, qty: safeQty, board: 'main' });
+          return { ...d, coreCards: nextCore };
+        })
+      );
+      if (!opts.skipCollection) {
+        handleAddCollectionEntry(name, {
+          qty: safeQty,
+          foil: Boolean(opts.foil),
+          condition: opts.condition || 'NM',
+          binder: opts.binder || 'Staples',
+        });
+      }
+      const target = atlasDecks.find((d) => d.id === atlasDeckId);
+      notify(`Added ${safeQty}× ${name} to ${target?.name || 'Atlas Deck'} Core`);
+    },
+    [atlasDecks, handleAddCollectionEntry, notify]
+  );
+
+  const handleUpdateAtlasCoreQty = useCallback((atlasDeckId, cardName, delta) => {
+    setAtlasDecks((prev) =>
+      prev.map((d) => {
+        if (d.id !== atlasDeckId) return d;
+        const nextCore = (d.coreCards || [])
+          .map((c) => (c.name === cardName ? { ...c, qty: (c.qty || 1) + delta } : c))
+          .filter((c) => c.qty > 0);
+        return { ...d, coreCards: nextCore };
+      })
+    );
+  }, []);
+
+  const handleRemoveAtlasCoreCard = useCallback((atlasDeckId, cardName) => {
+    setAtlasDecks((prev) =>
+      prev.map((d) =>
+        d.id === atlasDeckId
+          ? { ...d, coreCards: (d.coreCards || []).filter((c) => c.name !== cardName) }
+          : d
+      )
+    );
+  }, []);
+
+  const handleTogglePoolCardInAtlasDeck = useCallback((atlasDeckId, cardName) => {
+    setAtlasDecks((prev) =>
+      prev.map((d) => {
+        if (d.id !== atlasDeckId) return d;
+        const exists = (d.poolCards || []).some((c) => c.name === cardName);
+        return {
+          ...d,
+          poolCards: exists
+            ? (d.poolCards || []).filter((c) => c.name !== cardName)
+            : [...(d.poolCards || []), { name: cardName, qty: 1 }],
+        };
+      })
+    );
+  }, []);
+
+  const handleSetAtlasLoadedLocation = useCallback((cardName, locationId) => {
+    setAtlasLoadedState((prev) => {
+      const next = { ...prev };
+      if (!locationId || locationId === 'pool') delete next[cardName];
+      else next[cardName] = locationId;
+      return next;
+    });
+  }, []);
+
+  const handleReturnAtlasDeckToPool = useCallback(
+    (atlasDeckId) => {
+      let returned = 0;
+      setAtlasLoadedState((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(next)) {
+          if (v === atlasDeckId) {
+            delete next[k];
+            returned += 1;
+          }
+        }
+        return next;
+      });
+      notify(returned ? `Returned ${returned} staples back to Atlas Global Pool` : 'No staples currently loaded in this deck');
+    },
+    [notify]
+  );
+
+  const handlePlaytestAtlasDeck = useCallback((atlasDeck) => {
+    const playable = buildPlayableAtlasDeck(atlasDeck);
+    if (!playable) return;
+    setAtlasPlaytestDeck(playable);
+    setPlaytestDeckId(playable.id);
+    setInCombatMode(false);
+    setView('playtest');
+  }, []);
+
+  const handleMarkPurchased = useCallback(
+    (boughtItems, allocOpts = {}) => {
+      const target = allocOpts?.target || 'collection';
+      const binder = target === 'atlas_pool' ? 'Atlas Pool' : 'Staples';
+      for (const b of boughtItems) {
+        handleAddCollectionEntry(b.name, { qty: b.qty, binder, condition: 'NM', foil: false });
+        if (target === 'atlas_pool') {
+          handleAddToAtlasPool(b.name, b.qty, { skipCollection: true });
+        } else if (target === 'atlas_core' && allocOpts?.atlasDeckId) {
+          handleAddCoreCardToAtlasDeck(allocOpts.atlasDeckId, b.name, b.qty, { skipCollection: true });
+        }
+      }
+      const boughtNames = new Set(boughtItems.map((b) => b.name));
+      setWishlist((prev) => prev.filter((w) => !boughtNames.has(w.name)));
+      const totalQty = boughtItems.reduce((s, b) => s + b.qty, 0);
+      const destLabel =
+        target === 'atlas_pool'
+          ? 'Atlas Global Pool (+ Collection)'
+          : target === 'atlas_core'
+          ? 'Atlas Deck Core (+ Collection)'
+          : 'your vault';
+      notify(`Moved ${totalQty} purchased cards into ${destLabel}`);
+    },
+    [handleAddCollectionEntry, handleAddCoreCardToAtlasDeck, handleAddToAtlasPool, notify]
+  );
+
+  const handleAddModalSelect = (card, opts) => {
+    cacheDiscoveredCards([card]);
+    if (addModal.mode === 'deck' && addModal.deckId) {
+      handleAddCardToDeck(addModal.deckId, card.name, opts.qty);
+    } else if (addModal.mode === 'atlas_pool') {
+      handleAddToAtlasPool(card, opts.qty, opts);
+    } else if (addModal.mode === 'atlas_core' && addModal.deckId) {
+      handleAddCoreCardToAtlasDeck(addModal.deckId, card, opts.qty, opts);
+    } else if (addModal.mode === 'wishlist') {
+      handleAddToWishlist(card.name, opts.qty);
+    } else {
+      handleAddCollectionEntry(card.name, opts);
+      if (opts.allocation === 'regular_deck' && opts.allocDeckId) {
+        handleAddCardToDeck(opts.allocDeckId, card.name, opts.qty);
+      } else if (opts.allocation === 'atlas_pool') {
+        handleAddToAtlasPool(card, opts.qty, { skipCollection: true });
+      } else if (opts.allocation === 'atlas_core' && opts.allocDeckId) {
+        handleAddCoreCardToAtlasDeck(opts.allocDeckId, card, opts.qty, { skipCollection: true });
+      } else if (opts.allocation === 'atlas_deck_pool' && opts.allocDeckId) {
+        handleAddToAtlasPool(card, opts.qty, { skipCollection: true });
+        handleTogglePoolCardInAtlasDeck(opts.allocDeckId, card.name);
+      }
+    }
+    setAddModal({ open: false, mode: 'collection', deckId: null });
+  };
+
+  const handleResetDemo = () => {
+    if (!window.confirm('Reset binders, collection, decks, and wishlist to the starter demo data?')) return;
+    setBinders(INITIAL_BINDERS);
+    setCollection(INITIAL_COLLECTION);
+    setDecks(INITIAL_DECKS);
+    setWishlist(INITIAL_WISHLIST);
+    setActiveDeckId(null);
+    setBuyListScope('all');
+    setSharedTrade(null);
+    notify('Restored starter demo vault');
+  };
+
+  const handleSaveBinder = useCallback(
+    (data) => {
+      if (data.id) {
+        const old = binders.find((b) => b.id === data.id);
+        setBinders((prev) => prev.map((b) => (b.id === data.id ? { ...b, ...data } : b)));
+        if (old && old.name !== data.name) {
+          setCollection((prev) =>
+            prev.map((e) => (e.binder === old.name ? { ...e, binder: data.name } : e))
+          );
+        }
+        notify(`Updated binder "${data.name}"`);
+      } else {
+        if (binders.some((b) => b.name.toLowerCase() === data.name.toLowerCase())) {
+          notify(`A binder named "${data.name}" already exists`);
+          return;
+        }
+        setBinders((prev) => [
+          ...prev,
+          { ...data, id: `binder-${Date.now()}` },
+        ]);
+        notify(`Created binder "${data.name}"`);
+      }
+    },
+    [binders, notify]
+  );
+
+  const handleDeleteBinder = useCallback(
+    (id) => {
+      const target = binders.find((b) => b.id === id);
+      if (!target || binders.length <= 1) return;
+      const fallback = binders.find((b) => b.id !== id)?.name || 'Staples';
+      setBinders((prev) => prev.filter((b) => b.id !== id));
+      setCollection((prev) =>
+        prev.map((e) => (e.binder === target.name ? { ...e, binder: fallback } : e))
+      );
+      notify(`Deleted "${target.name}" (moved cards to ${fallback})`);
+    },
+    [binders, notify]
+  );
+
+  const handleCommitScannedBatch = useCallback(
+    (items) => {
+      for (const item of items) {
+        handleSelectPrint(item.card);
+        handleAddCollectionEntry(item.card.name, {
+          qty: item.qty,
+          foil: item.foil,
+          condition: item.condition,
+          binder: item.binder,
+        });
+      }
+      const total = items.reduce((s, i) => s + i.qty, 0);
+      notify(`Saved ${total} scanned ${total === 1 ? 'card' : 'cards'} to your vault`);
+      setView('collection');
+    },
+    [handleAddCollectionEntry, handleSelectPrint, notify]
+  );
+
+  const handleCommitScannedBatchToDeck = useCallback(
+    (deckId, items, alsoSaveVault = true) => {
+      for (const item of items) {
+        handleSelectPrint(item.card);
+        handleAddCardToDeck(deckId, item.card.name, item.qty);
+        if (alsoSaveVault) {
+          handleAddCollectionEntry(item.card.name, {
+            qty: item.qty,
+            foil: item.foil,
+            condition: item.condition,
+            binder: item.binder,
+          });
+        }
+      }
+      const total = items.reduce((s, i) => s + i.qty, 0);
+      const target = decks.find((d) => d.id === deckId);
+      notify(`Added ${total} scanned ${total === 1 ? 'card' : 'cards'} to ${target?.name || 'deck'}`);
+      setActiveDeckId(deckId);
+      setView('decks');
+    },
+    [decks, handleAddCardToDeck, handleAddCollectionEntry, handleSelectPrint, notify]
+  );
+
+  const handleSaveGeneratedDeck = useCallback(
+    (deckObj) => {
+      setDecks((prev) => [deckObj, ...prev]);
+      notify(`Saved "${deckObj.name}" to Decks`);
+    },
+    [notify]
+  );
+
+  const handlePlaytestGeneratedDeck = useCallback(
+    (deckObj) => {
+      const existing = decks.find((d) => d.name === deckObj.name && d.format === deckObj.format);
+      if (existing) {
+        setPlaytestDeckId(existing.id);
+      } else {
+        setDecks((prev) => [deckObj, ...prev]);
+        setPlaytestDeckId(deckObj.id);
+      }
+      setView('playtest');
+    },
+    [decks]
+  );
+
+  const handleAddMissingToWishlist = useCallback(
+    (missingItems) => {
+      setWishlist((prev) => {
+        const next = [...prev];
+        for (const m of missingItems) {
+          const idx = next.findIndex((w) => w.name === m.name);
+          if (idx >= 0) next[idx] = { ...next[idx], qty: Math.max(next[idx].qty, m.qty) };
+          else next.push({ name: m.name, qty: m.qty, priority: 'Needed', note: 'Smart Brew' });
+        }
+        return next;
+      });
+      notify(`Added ${missingItems.length} missing cards to Buy List`);
+    },
+    [notify]
+  );
+
+  const openDeck = (deckId) => {
+    setActiveDeckId(deckId);
+    setView('decks');
+  };
+
+  const playtestDeck = (deckId) => {
+    setPlaytestDeckId(deckId);
+    setInCombatMode(false);
+    setView('playtest');
+  };
+
+  const openBuyListForDeck = (deckId) => {
+    setBuyListScope(deckId);
+    setView('buylist');
+  };
+
+  const targetDeckForModal =
+    addModal.mode === 'atlas_core'
+      ? atlasDecks.find((d) => d.id === addModal.deckId)
+      : decks.find((d) => d.id === addModal.deckId);
+
+  const playtestDecksList = useMemo(
+    () => (atlasPlaytestDeck ? [atlasPlaytestDeck, ...decks] : decks),
+    [atlasPlaytestDeck, decks]
+  );
+
+  const hideAppChrome = view === 'playtest' && inCombatMode;
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row">
+      {/* Desktop Left Sidebar (hidden in Playtest Combat Mode) */}
+      {!hideAppChrome && (
+      <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-[var(--line)] glass-panel">
+        {/* Brand */}
+        <div className="px-5 pt-6 pb-5 flex items-center justify-between">
+          <button
+            onClick={() => setView('overview')}
+            className="flex items-center gap-2.5 cursor-pointer group"
+          >
+            <VellumMark className="w-6 h-6 text-[var(--ink)] transition-transform duration-300 group-hover:rotate-45" />
+            <div className="leading-none text-left">
+              <div className="text-[17px] font-semibold tracking-[-0.03em] text-[var(--ink)]">
+                Vellum
+              </div>
+              <div className="font-mono-num text-[9.5px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mt-0.5">
+                Deck Studio
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* Command Palette Trigger */}
+        <div className="px-4 mb-5">
+          <button
+            onClick={() => setPaletteOpen(true)}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--bg)]/70 text-[12.5px] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Search className="w-3.5 h-3.5" />
+              Quick jump…
+            </span>
+            <kbd className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--line)]">
+              ⌘K
+            </kbd>
+          </button>
+        </div>
+
+        {/* Nav Links */}
+        <nav className="flex-1 px-3 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            const badge =
+              item.id === 'collection'
+                ? collection.length
+                : item.id === 'decks'
+                ? decks.length
+                : item.id === 'atlas'
+                ? atlasPool.length
+                : item.id === 'buylist'
+                ? totalMissingCount + wishlist.length
+                : null;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  if (item.id === 'buylist') setBuyListScope('all');
+                  setView(item.id);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-200 cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)] nav-pill-active'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-3">
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </span>
+                {badge !== null && badge > 0 && (
+                  <span
+                    className="font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-full"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'color-mix(in srgb, var(--accent-ink) 18%, transparent)',
+                            color: 'var(--accent-ink)',
+                          }
+                        : {
+                            backgroundColor: 'var(--surface-subtle)',
+                            color: 'var(--ink-muted)',
+                          }
+                    }
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Utility Controls */}
+        <div className="p-4 border-t border-[var(--line)] space-y-2.5">
+          <button
+            onClick={() => setAccountModalOpen(true)}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-[var(--line)] bg-[var(--surface-subtle)] hover:border-[var(--line-strong)] transition-colors cursor-pointer text-left"
+            title={firebaseUser ? `Signed in as ${firebaseUser.email}` : 'Switch account or sign in with Google'}
+          >
+            {firebaseUser?.photoURL ? (
+              <img
+                src={firebaseUser.photoURL}
+                alt=""
+                className="w-7 h-7 rounded-full object-cover border border-[var(--line-strong)] shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <span
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[12px] font-semibold shrink-0"
+                style={{ backgroundColor: activeAccount?.avatarColor || '#6366f1' }}
+              >
+                {(firebaseUser?.displayName || activeAccount?.name || 'P').slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="text-[12px] font-medium text-[var(--ink)] truncate">
+                {firebaseUser?.displayName || activeAccount?.name || 'Player'}
+              </div>
+              <div className="font-mono-num text-[9.5px] text-[var(--ink-muted)] truncate">
+                {firebaseUser ? 'Google · Cloud Ready' : `Local · ${deviceId.slice(-4).toUpperCase()}`}
+              </div>
+            </div>
+          </button>
+
+          {!isInstalled && (
+            <button
+              onClick={handleInstallClick}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[var(--accent-soft)] text-[var(--ink)] text-[12px] font-medium hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Install Mobile App
+            </button>
+          )}
+          <div className="flex items-center gap-2 text-[11px] text-[var(--ink-muted)] px-1">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                syncState === 'ready'
+                  ? 'bg-[var(--positive)]'
+                  : syncState === 'syncing'
+                  ? 'bg-[var(--warning)] animate-pulse'
+                  : 'bg-[var(--ink-muted)]'
+              }`}
+            />
+            <span>
+              {syncState === 'ready'
+                ? 'Scryfall art synced'
+                : syncState === 'syncing'
+                ? 'Syncing card art…'
+                : 'Offline plate mode'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setDarkMode((d) => !d)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+              title="Switch appearance"
+            >
+              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {darkMode ? 'Light' : 'Dark'}
+            </button>
+            <button
+              onClick={() => {
+                const next = currency === 'USD' ? 'EUR' : 'USD';
+                setCurrency(next);
+                window.__SIGIL_CURRENCY = next;
+                notify(`Switched pricing to ${next}`);
+              }}
+              className="px-2.5 py-2 rounded-lg border border-[var(--line)] font-mono-num text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+              title="Toggle USD / EUR currency"
+            >
+              {currency === 'USD' ? 'USD' : 'EUR'}
+            </button>
+            <button
+              onClick={handleResetDemo}
+              className="p-2 rounded-lg border border-[var(--line)] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+              title="Reset starter data"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+      )}
+
+      {/* Mobile Top Header (hidden in Playtest Combat Mode) */}
+      {!hideAppChrome && (
+      <header className="lg:hidden sticky top-0 z-30 safe-top flex items-center justify-between px-4 pb-3 border-b border-[var(--line)] bg-[var(--surface)]/92 backdrop-blur-md">
+        <button
+          onClick={() => setView('overview')}
+          className="flex items-center gap-2 cursor-pointer"
+        >
+          <VellumMark className="w-5 h-5 text-[var(--ink)]" />
+          <span className="text-[16px] font-semibold tracking-[-0.025em]">Vellum</span>
+        </button>
+        <div className="flex items-center gap-1">
+          {!isInstalled && (
+            <button
+              onClick={handleInstallClick}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium mr-1 cursor-pointer"
+              aria-label="Install app"
+            >
+              <Download className="w-3 h-3" />
+              Install
+            </button>
+          )}
+          <button
+            onClick={() => setAccountModalOpen(true)}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[11px] font-semibold mr-1 cursor-pointer shrink-0 overflow-hidden"
+            style={{ backgroundColor: activeAccount?.avatarColor || '#6366f1' }}
+            aria-label="Account profile"
+          >
+            {firebaseUser?.photoURL ? (
+              <img src={firebaseUser.photoURL} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+            ) : (
+              (firebaseUser?.displayName || activeAccount?.name || 'P').slice(0, 1).toUpperCase()
+            )}
+          </button>
+          <button
+            onClick={() => setView('scanner')}
+            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+            aria-label="Open scanner"
+          >
+            <ScanLine className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setPaletteOpen(true)}
+            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+            aria-label="Quick search"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setDarkMode((d) => !d)}
+            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+            aria-label="Toggle theme"
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+        </div>
+      </header>
+      )}
+
+      {/* Main Content Workspace */}
+      <main
+        className={
+          hideAppChrome
+            ? 'flex-1 min-w-0 w-full h-[100dvh] overflow-hidden'
+            : 'flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-6 lg:pt-9 pb-24 lg:pb-12 max-w-[1440px] w-full mx-auto'
+        }
+      >
+        {view === 'overview' && (
+          <OverviewView
+            collection={collection}
+            decks={decks}
+            getCard={getCard}
+            ownedMap={ownedMap}
+            totalMissingCount={totalMissingCount}
+            onNavigate={setView}
+            onOpenDeck={openDeck}
+            onPlaytestDeck={playtestDeck}
+            onInspectCard={setInspectingCard}
+            onOpenAddCard={() => setAddModal({ open: true, mode: 'collection', deckId: null })}
+            onOpenCreateDeck={() => {
+              setActiveDeckId(null);
+              setView('decks');
+              setCreateDeckOpen(true);
+            }}
+          />
+        )}
+
+        {view === 'collection' && (
+          <CollectionView
+            collection={collection}
+            binders={binders}
+            getCard={getCard}
+            onInspectCard={setInspectingCard}
+            onUpdateEntry={handleUpdateCollectionEntry}
+            onDeleteEntry={handleDeleteCollectionEntry}
+            onSaveBinder={handleSaveBinder}
+            onDeleteBinder={handleDeleteBinder}
+            onOpenAddCard={() => setAddModal({ open: true, mode: 'collection', deckId: null })}
+            onOpenImportExport={({ tab, entries, label }) =>
+              setImportExportModal({
+                open: true,
+                target: 'collection',
+                tab,
+                deckId: null,
+                exportEntries: entries,
+                exportLabel: label,
+              })
+            }
+            onAddToWishlist={(name) => handleAddToWishlist(name)}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'scanner' && (
+          <ScannerView
+            binders={binders}
+            decks={decks}
+            ownedMap={ownedMap}
+            onCacheCards={cacheDiscoveredCards}
+            onSelectPrint={handleSelectPrint}
+            onCommitBatch={handleCommitScannedBatch}
+            onCommitBatchToDeck={handleCommitScannedBatchToDeck}
+            onAddToWishlist={(name) => handleAddToWishlist(name)}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'smartbrew' && (
+          <SmartDeckView
+            getCard={getCard}
+            ownedMap={ownedMap}
+            onCacheCards={cacheDiscoveredCards}
+            onSelectPrint={handleSelectPrint}
+            onSaveDeck={handleSaveGeneratedDeck}
+            onPlaytestGeneratedDeck={handlePlaytestGeneratedDeck}
+            onAddMissingToWishlist={handleAddMissingToWishlist}
+            onInspectCard={setInspectingCard}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'tradelist' && (
+          <TradeListView
+            collection={collection}
+            binders={binders}
+            getCard={getCard}
+            sharedSnapshot={sharedTrade}
+            onExitShared={() => {
+              setSharedTrade(null);
+              if (window.location.hash.startsWith('#trade=')) {
+                history.replaceState(null, '', window.location.pathname);
+              }
+              setView('overview');
+            }}
+            onInspectCard={setInspectingCard}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'decks' && (
+          <DecksView
+            decks={decks}
+            activeDeckId={activeDeckId}
+            onSelectDeck={setActiveDeckId}
+            getCard={getCard}
+            ownedMap={ownedMap}
+            onCreateDeck={handleCreateDeck}
+            onDeleteDeck={handleDeleteDeck}
+            onUpdateDeckCardQty={handleUpdateDeckCardQty}
+            onToggleDeckCardProxy={handleToggleDeckCardProxy}
+            onMoveDeckCardBoard={handleMoveDeckCardBoard}
+            onOpenAddCardToDeck={(deckId) => setAddModal({ open: true, mode: 'deck', deckId })}
+            onInspectCard={setInspectingCard}
+            onPlaytestDeck={playtestDeck}
+            onOpenBuyListForDeck={openBuyListForDeck}
+            onOpenImportDeck={() =>
+              setImportExportModal({
+                open: true,
+                target: 'deck',
+                tab: 'import',
+                deckId: activeDeckId,
+                exportEntries: null,
+                exportLabel: null,
+              })
+            }
+            onOpenImportExport={({ tab, deckId }) =>
+              setImportExportModal({
+                open: true,
+                target: 'deck',
+                tab,
+                deckId: deckId ?? activeDeckId,
+                exportEntries: null,
+                exportLabel: null,
+              })
+            }
+            onNotify={notify}
+            createModalOpen={createDeckOpen}
+            setCreateModalOpen={setCreateDeckOpen}
+          />
+        )}
+
+        {view === 'atlas' && (
+          <AtlasView
+            atlasPool={atlasPool}
+            atlasDecks={atlasDecks}
+            atlasLoadedState={atlasLoadedState}
+            getCard={getCard}
+            onOpenAddPoolCard={() => setAddModal({ open: true, mode: 'atlas_pool', deckId: null })}
+            onOpenAddCoreCard={(deckId) => setAddModal({ open: true, mode: 'atlas_core', deckId })}
+            onUpdatePoolEntry={handleUpdateAtlasPoolEntry}
+            onRemovePoolEntry={handleRemoveAtlasPoolEntry}
+            onCreateAtlasDeck={handleCreateAtlasDeck}
+            onUpdateAtlasDeck={handleUpdateAtlasDeck}
+            onDeleteAtlasDeck={handleDeleteAtlasDeck}
+            onTogglePoolCardInDeck={handleTogglePoolCardInAtlasDeck}
+            onUpdateCoreCardQty={handleUpdateAtlasCoreQty}
+            onRemoveCoreCard={handleRemoveAtlasCoreCard}
+            onSetLoadedLocation={handleSetAtlasLoadedLocation}
+            onReturnDeckToPool={handleReturnAtlasDeckToPool}
+            onPlaytestAtlasDeck={handlePlaytestAtlasDeck}
+            onInspectCard={setInspectingCard}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'playtest' && (
+          <ErrorBoundary onReset={() => setInCombatMode(false)}>
+            <PlaytestView
+              decks={playtestDecksList}
+              activeDeckId={playtestDeckId}
+              onSelectDeck={setPlaytestDeckId}
+              getCard={getCard}
+              scryfallCache={scryfallCache}
+              onCacheCards={cacheDiscoveredCards}
+              onInspectCard={setInspectingCard}
+              activeAccountName={activeAccount?.name}
+              inCombatMode={inCombatMode}
+              onEnterCombat={() => {
+                window.scrollTo(0, 0);
+                setInCombatMode(true);
+              }}
+              onExit={() => {
+                window.scrollTo(0, 0);
+                setInCombatMode(false);
+              }}
+            />
+          </ErrorBoundary>
+        )}
+
+        {view === 'buylist' && (
+          <BuyListView
+            key={buyListScope}
+            decks={decks}
+            atlasDecks={atlasDecks}
+            wishlist={wishlist}
+            ownedMap={ownedMap}
+            getCard={getCard}
+            initialScope={buyListScope}
+            onOpenAddWishlist={() => setAddModal({ open: true, mode: 'wishlist', deckId: null })}
+            onUpdateWishlistQty={handleUpdateWishlistQty}
+            onRemoveWishlist={handleRemoveWishlist}
+            onMarkPurchased={handleMarkPurchased}
+            onInspectCard={setInspectingCard}
+            onNotify={notify}
+          />
+        )}
+        {!hideAppChrome && (
+          <footer className="mt-12 pt-5 border-t border-[var(--line)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
+            <span>
+              Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved/endorsed by Wizards.
+            </span>
+            <span>
+              Card data &amp; prices via{' '}
+              <a
+                href="https://scryfall.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-[var(--ink)]"
+              >
+                Scryfall
+              </a>
+            </span>
+          </footer>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation (hidden in Playtest Combat Mode) */}
+      {!hideAppChrome && (
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom flex items-center justify-between border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md px-1 pt-1.5 overflow-x-auto no-scrollbar">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = view === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setView(item.id)}
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium shrink-0 cursor-pointer ${
+                active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.short}</span>
+            </button>
+          );
+        })}
+      </nav>
+      )}
+
+      {/* Slide-Over Card Inspector */}
+      <CardInspectorModal
+        cardName={inspectingCard}
+        getCard={getCard}
+        collection={collection}
+        binders={binders}
+        decks={decks}
+        wishlist={wishlist}
+        onClose={() => setInspectingCard(null)}
+        onUpdateCollectionEntry={handleUpdateCollectionEntry}
+        onAddCollectionEntry={handleAddCollectionEntry}
+        onDeleteCollectionEntry={handleDeleteCollectionEntry}
+        onAddCardToDeck={handleAddCardToDeck}
+        onAddToWishlist={(name) => handleAddToWishlist(name)}
+        onSelectPrint={handleSelectPrint}
+        onNotify={notify}
+      />
+
+      {/* Unified Import / Export Modal (TXT / CSV / XLSX) */}
+      <ImportExportModal
+        open={importExportModal.open}
+        initialTab={importExportModal.tab}
+        target={importExportModal.target}
+        activeDeckId={importExportModal.deckId}
+        binders={binders}
+        decks={decks}
+        collection={collection}
+        exportEntries={importExportModal.exportEntries}
+        exportLabel={importExportModal.exportLabel}
+        getCard={getCard}
+        scryfallCache={scryfallCache}
+        onClose={() => setImportExportModal((s) => ({ ...s, open: false }))}
+        onCacheCards={cacheDiscoveredCards}
+        onImportCollection={handleImportCollectionEntries}
+        onImportDeck={handleImportDeckEntries}
+        onNotify={notify}
+      />
+
+      {/* Scryfall Live Add Card Modal */}
+      <AddCardModal
+        open={addModal.open}
+        mode={addModal.mode}
+        targetDeckName={targetDeckForModal?.name}
+        catalogCards={combinedCatalog}
+        binders={binders}
+        decks={decks}
+        atlasDecks={atlasDecks}
+        onClose={() => setAddModal({ open: false, mode: 'collection', deckId: null })}
+        onSelectCard={handleAddModalSelect}
+        onCacheCards={cacheDiscoveredCards}
+      />
+
+      {/* Accounts & Device Vault Modal */}
+      <AccountModal
+        open={accountModalOpen}
+        accounts={accounts}
+        activeAccount={activeAccount}
+        deviceId={deviceId}
+        firebaseConfig={firebaseConfig}
+        firebaseEnvConfigured={isFirebaseEnvConfigured()}
+        firebaseUser={firebaseUser}
+        firebaseBusy={firebaseBusy}
+        onConfigureFirebase={handleConfigureFirebase}
+        onDisconnectFirebase={handleDisconnectFirebase}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onCloudSignOut={handleCloudSignOut}
+        onPushCloud={handlePushCloudVault}
+        onPullCloud={handlePullCloudVault}
+        onClose={() => setAccountModalOpen(false)}
+        onSwitchAccount={handleSwitchAccount}
+        onCreateAccount={handleCreateLocalAccount}
+        onRenameAccount={handleRenameLocalAccount}
+        onExportVault={handleExportVaultBackup}
+        onRestoreVault={handleRestoreVaultBackup}
+        onNotify={notify}
+      />
+
+      {/* Command Palette */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={setView}
+        onOpenDeck={openDeck}
+        onPlaytestDeck={(deckId) => {
+          setPlaytestDeckId(deckId);
+          setView('playtest');
+        }}
+        onInspectCard={setInspectingCard}
+        onOpenAddCard={() => setAddModal({ open: true, mode: 'collection', deckId: null })}
+        decks={decks}
+        catalog={combinedCatalog}
+        getCard={getCard}
+      />
+
+      {/* Install App Instructions Modal (iOS Safari / Desktop fallback) */}
+      {showInstallModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/45 backdrop-blur-[2px]"
+          onClick={() => setShowInstallModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Install Vellum Deck Studio"
+        >
+          <div
+            className="animate-modal w-full max-w-md rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            style={{ boxShadow: 'var(--shadow-float)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="Vellum icon" className="w-11 h-11 rounded-xl border border-[var(--line)]" />
+                <div>
+                  <h2 className="text-[18px] font-semibold tracking-[-0.02em]">Install Vellum</h2>
+                  <p className="text-[12px] text-[var(--ink-muted)]">Native app feel · Offline vault access</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowInstallModal(false)}
+                className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-[13px] text-[var(--ink-secondary)]">
+              <div className="p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 space-y-1">
+                <div className="font-semibold text-[var(--ink)]">iPhone / iPad (Safari)</div>
+                <p className="text-[12.5px]">Tap the <strong>Share</strong> button, then choose <strong>Add to Home Screen</strong>. Vellum launches full-screen with its own icon and camera scanner.</p>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 space-y-1">
+                <div className="font-semibold text-[var(--ink)]">Android / Chrome / Edge</div>
+                <p className="text-[12.5px]">Open the browser menu and select <strong>Install app</strong> (or click the install icon in the address bar).</p>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 space-y-1">
+                <div className="font-semibold text-[var(--ink)]">Native App Store / Play Store Ready</div>
+                <p className="text-[12px]">Includes <code className="font-mono-num">capacitor.config.json</code> for packaging directly via <code className="font-mono-num">npx cap add ios android</code>.</p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setShowInstallModal(false)}
+              className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium hover:opacity-90 cursor-pointer"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Toast Notification */}
+      {toast && (
+        <div
+          className="animate-modal fixed top-16 lg:top-auto lg:bottom-6 right-4 lg:right-6 left-4 lg:left-auto z-50 inline-flex items-center justify-center lg:justify-start gap-2 px-4 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium"
+          style={{ boxShadow: 'var(--shadow-float)' }}
+          role="status"
+        >
+          <Check className="w-3.5 h-3.5" />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

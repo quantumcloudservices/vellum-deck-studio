@@ -1,0 +1,52 @@
+{
+  "name": "Vellum Deck Studio",
+  "short_name": "Vellum",
+  "description": "Modern minimalist Magic: The Gathering collection vault, camera bulk scanner, smart deckbuilder, playtester, and shareable trade list.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f5f4f1",
+  "theme_color": "#15171a",
+  "categories": ["games", "utilities", "entertainment"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Scan Cards",
+      "short_name": "Scanner",
+      "url": "./#scan",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Smart Brew",
+      "short_name": "Brew",
+      "url": "./#brew",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Collection",
+      "short_name": "Vault",
+      "url": "./#collection",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Atlas Shared Pool",
+      "short_name": "Atlas",
+      "url": "./#atlas",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

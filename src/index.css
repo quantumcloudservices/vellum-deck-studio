@@ -1,0 +1,551 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #eeede9;
+  --bg-drift: #dce6f7;
+  --bg-warm: #f6e4d5;
+  --aura-1: rgba(78, 114, 218, 0.19);
+  --aura-2: rgba(152, 120, 214, 0.16);
+  --aura-3: rgba(218, 174, 134, 0.15);
+  --surface: rgba(255, 255, 255, 0.72);
+  --surface-solid: #ffffff;
+  --surface-highlight: rgba(255, 255, 255, 0.92);
+  --surface-subtle: rgba(236, 234, 229, 0.72);
+  --surface-hover: rgba(224, 221, 215, 0.85);
+  --ink: #101216;
+  --ink-secondary: #434853;
+  --ink-muted: #656b77;
+  --line: rgba(16, 18, 22, 0.1);
+  --line-strong: rgba(16, 18, 22, 0.2);
+  --accent: #12141a;
+  --accent-ink: #faf9f6;
+  --accent-soft: rgba(18, 20, 26, 0.08);
+  --accent-glow: rgba(66, 118, 224, 0.28);
+  --accent-seal: #d8daf7;
+  --positive: #157347;
+  --positive-soft: rgba(21, 115, 71, 0.13);
+  --warning: #a3620d;
+  --warning-soft: rgba(163, 98, 13, 0.13);
+  --danger: #b83324;
+  --danger-soft: rgba(184, 51, 36, 0.13);
+  --mat-bg: rgba(232, 230, 224, 0.65);
+  --mat-grid: rgba(16, 18, 22, 0.06);
+  --shadow-card: 0 22px 44px -18px rgba(16, 18, 22, 0.28), 0 4px 12px -4px rgba(16, 18, 22, 0.1);
+  --shadow-float: 0 32px 76px -18px rgba(16, 18, 22, 0.34), 0 10px 24px -8px rgba(16, 18, 22, 0.12);
+  --shadow-glass: 0 16px 40px -20px rgba(16, 18, 22, 0.18), inset 0 1px 0 var(--surface-highlight);
+
+  /* Mana pigments — restrained archival saturation */
+  --mana-w: #c7a24b;
+  --mana-u: #2864a8;
+  --mana-b: #3d3445;
+  --mana-r: #c44a32;
+  --mana-g: #2b6b4d;
+  --mana-c: #7c8087;
+}
+
+.dark {
+  --bg: #08090c;
+  --bg-drift: #0f1628;
+  --bg-warm: #1a1120;
+  --aura-1: rgba(68, 124, 255, 0.24);
+  --aura-2: rgba(154, 92, 240, 0.22);
+  --aura-3: rgba(214, 138, 92, 0.11);
+  --surface: rgba(20, 23, 31, 0.64);
+  --surface-solid: #14171f;
+  --surface-highlight: rgba(255, 255, 255, 0.14);
+  --surface-subtle: rgba(34, 38, 52, 0.62);
+  --surface-hover: rgba(48, 54, 72, 0.78);
+  --ink: #f5f5f2;
+  --ink-secondary: #bcc2ce;
+  --ink-muted: #8a91a1;
+  --line: rgba(255, 255, 255, 0.11);
+  --line-strong: rgba(255, 255, 255, 0.22);
+  --accent: #f5f5f2;
+  --accent-ink: #0f1117;
+  --accent-soft: rgba(255, 255, 255, 0.1);
+  --accent-glow: rgba(114, 162, 255, 0.35);
+  --accent-seal: #313558;
+  --positive: #5ad197;
+  --positive-soft: rgba(90, 209, 151, 0.18);
+  --warning: #f0b55b;
+  --warning-soft: rgba(240, 181, 91, 0.18);
+  --danger: #f07b68;
+  --danger-soft: rgba(240, 123, 104, 0.18);
+  --mat-bg: rgba(14, 17, 24, 0.66);
+  --mat-grid: rgba(242, 241, 237, 0.055);
+  --shadow-card: 0 26px 56px -18px rgba(0, 0, 0, 0.85), 0 6px 16px -4px rgba(0, 0, 0, 0.55);
+  --shadow-float: 0 34px 80px -18px rgba(0, 0, 0, 0.9), 0 10px 26px -6px rgba(0, 0, 0, 0.6);
+  --shadow-glass: 0 22px 48px -20px rgba(0, 0, 0, 0.7), inset 0 1px 0 var(--surface-highlight);
+
+  --mana-w: #dcc072;
+  --mana-u: #5390d9;
+  --mana-b: #9a85ad;
+  --mana-r: #e06a52;
+  --mana-g: #4e9a73;
+  --mana-c: #9ca1aa;
+}
+
+@layer base {
+  html {
+    font-family: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Frosted depth on desktop; lighter compositing on mobile for silky 60fps scrolling */
+  .bg-\[var\(--surface\)\] {
+    box-shadow: var(--shadow-glass);
+  }
+  @media (min-width: 768px) {
+    .bg-\[var\(--surface\)\] {
+      backdrop-filter: blur(20px) saturate(155%);
+      -webkit-backdrop-filter: blur(20px) saturate(155%);
+    }
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 58% 48% at 92% 4%, var(--aura-1), transparent 65%),
+      radial-gradient(ellipse 52% 46% at 4% 94%, var(--aura-2), transparent 65%),
+      radial-gradient(ellipse 48% 42% at 52% 38%, var(--aura-3), transparent 72%),
+      var(--bg);
+    background-attachment: fixed;
+    color: var(--ink);
+  }
+
+  /* Slow breathing aurora layer behind the workspace */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -20%;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 22% 28%, var(--aura-1), transparent 36%),
+      radial-gradient(circle at 78% 72%, var(--aura-2), transparent 38%),
+      radial-gradient(circle at 60% 20%, var(--aura-3), transparent 32%);
+    filter: blur(70px);
+    opacity: 0.72;
+    animation: auroraDrift 22s ease-in-out infinite alternate;
+  }
+
+  @media (max-width: 767px) {
+    body::before {
+      filter: blur(36px);
+      animation: none;
+    }
+  }
+
+  @keyframes auroraDrift {
+    0% {
+      transform: translate3d(0%, 0%, 0) scale(1);
+    }
+    50% {
+      transform: translate3d(2.5%, -2%, 0) scale(1.06);
+    }
+    100% {
+      transform: translate3d(-2%, 2.5%, 0) scale(1.02);
+    }
+  }
+
+  ::selection {
+    background-color: var(--accent-seal);
+    color: var(--ink);
+  }
+
+  input,
+  select,
+  textarea {
+    caret-color: var(--ink);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom hairline scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--line-strong);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink-muted);
+}
+
+/* Registration corner ticks — signature archival plate detail */
+.plate-ticks {
+  position: relative;
+}
+.plate-ticks::before,
+.plate-ticks::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.48;
+  transition: opacity 220ms ease;
+}
+.plate-ticks::before {
+  top: -1px;
+  left: -1px;
+  border-top: 1px solid var(--ink);
+  border-left: 1px solid var(--ink);
+}
+.plate-ticks::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--ink);
+}
+.plate-ticks:hover::before,
+.plate-ticks:hover::after {
+  opacity: 0.9;
+}
+
+/* Subtle frosted glass panel surface for modern depth */
+.glass-panel {
+  background-color: var(--surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--shadow-glass);
+}
+
+/* Interactive 3D card glare & holographic foil tracking */
+.card-tilt-wrap {
+  perspective: 900px;
+  transform-style: preserve-3d;
+}
+.card-tilt-wrap:hover {
+  z-index: 5;
+}
+.card-tilt-inner {
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+  will-change: transform;
+}
+.card-glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.45),
+    rgba(255, 255, 255, 0) 58%
+  );
+  mix-blend-mode: overlay;
+  transition: opacity 240ms ease;
+}
+.card-tilt-wrap:hover .card-glare {
+  opacity: 1;
+}
+
+/* Vibrant luminous active navigation pill */
+.nav-pill-active {
+  box-shadow: 0 8px 24px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* Subtle iridescent foil finish overlay for Foil cards */
+.foil-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0) 12%,
+    rgba(165, 222, 255, 0.34) 28%,
+    rgba(255, 185, 228, 0.36) 44%,
+    rgba(255, 243, 158, 0.32) 58%,
+    rgba(155, 250, 210, 0.3) 72%,
+    rgba(255, 255, 255, 0) 88%
+  );
+  background-size: 240% 240%;
+  background-position: var(--mx, 20%) var(--my, 50%);
+  mix-blend-mode: color-dodge;
+  opacity: 0.52;
+  transition: opacity 320ms cubic-bezier(0.19, 1, 0.22, 1), background-position 260ms ease-out;
+}
+.group:hover .foil-overlay,
+.foil-active .foil-overlay {
+  opacity: 0.98;
+}
+
+/* Sleek sweeping laser line inside camera scan guides */
+@keyframes scanSweep {
+  0% {
+    top: 4%;
+    opacity: 0;
+  }
+  15%, 85% {
+    opacity: 0.95;
+  }
+  100% {
+    top: 92%;
+    opacity: 0;
+  }
+}
+.scan-laser::after {
+  content: "";
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent);
+  box-shadow: 0 0 10px rgba(120, 190, 255, 0.85);
+  animation: scanSweep 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+/* Playtest surface subtle archival grid */
+.playmat-surface {
+  background-color: var(--mat-bg);
+  background-image:
+    linear-gradient(to right, var(--mat-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--mat-grid) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Smooth view entrance */
+@keyframes viewReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-view {
+  animation: viewReveal 280ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+}
+
+/* Subtle modal / drawer enter */
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.animate-drawer {
+  animation: panelIn 260ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-modal {
+  animation: modalIn 220ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+}
+
+/* Hide scrollbars on horizontal filter rails while keeping scroll */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile PWA safe-area utilities (notch & home indicator) */
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+.safe-bottom {
+  padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
+}
+
+/* Scanner live scanline */
+@keyframes scanPulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+.animate-scan-band {
+  animation: scanPulse 1.8s ease-in-out infinite;
+}
+
+/* Combat Mode Arena Ambient Themes */
+.arena-theme-light {
+  --arena-glow-top: rgba(56, 102, 204, 0.08);
+  --arena-glow-bot: rgba(168, 130, 62, 0.07);
+}
+.arena-theme-light .playmat-surface {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, var(--arena-glow-top), transparent 70%),
+    radial-gradient(ellipse 75% 40% at 50% 100%, var(--arena-glow-bot), transparent 70%),
+    linear-gradient(to right, rgba(20, 22, 28, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 22, 28, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+
+.arena-theme-dark {
+  --bg: #09080a;
+  --surface: rgba(17, 15, 19, 0.9);
+  --surface-subtle: rgba(29, 25, 32, 0.84);
+  --surface-hover: rgba(41, 35, 45, 0.94);
+  --line: rgba(208, 192, 160, 0.13);
+  --line-strong: rgba(214, 196, 158, 0.25);
+  --ink: #efe9dc;
+  --ink-secondary: #b9ae9b;
+  --ink-muted: #968c7d;
+  --accent: #e0d2b5;
+  --accent-ink: #120f0d;
+  --accent-soft: rgba(201, 179, 134, 0.14);
+  --positive: #74ba95;
+  --positive-soft: rgba(116, 186, 149, 0.15);
+  --warning: #d8a962;
+  --warning-soft: rgba(216, 169, 98, 0.16);
+  --danger: #cf6d66;
+  --danger-soft: rgba(207, 109, 102, 0.16);
+  --shadow-card: 0 12px 28px -8px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(214, 196, 158, 0.09);
+  --shadow-float: 0 26px 60px -14px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(214, 196, 158, 0.12);
+  color: var(--ink);
+  background: var(--bg);
+}
+.arena-theme-dark .playmat-surface {
+  background-color: #09080a;
+  background-image:
+    radial-gradient(ellipse 70% 42% at 50% 0%, rgba(92, 74, 104, 0.22), transparent 72%),
+    radial-gradient(ellipse 68% 40% at 50% 100%, rgba(138, 114, 72, 0.16), transparent 72%),
+    radial-gradient(circle at 50% 50%, rgba(28, 23, 30, 0.35), rgba(6, 5, 7, 0.72) 85%),
+    linear-gradient(to right, rgba(214, 196, 158, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(214, 196, 158, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+}
+
+/* Stitched MTG Playmat texture & corner frame */
+.mtg-playmat-zone {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px rgba(214, 196, 158, 0.045), inset 0 18px 46px rgba(0, 0, 0, 0.28);
+}
+.mtg-playmat-zone::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 10px;
+  border: 1px dashed rgba(214, 196, 158, 0.14);
+  pointer-events: none;
+  z-index: 0;
+}
+.arena-theme-light .mtg-playmat-zone {
+  box-shadow: inset 0 0 0 1px rgba(20, 22, 28, 0.04), inset 0 14px 36px rgba(20, 22, 28, 0.055);
+}
+.arena-theme-light .mtg-playmat-zone::before {
+  border-color: rgba(20, 22, 28, 0.1);
+}
+
+/* Graveyard & Exile card transition animations */
+@keyframes sendToGrave {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+    filter: grayscale(0);
+  }
+  45% {
+    opacity: 0.95;
+    transform: translate(-20%, -55%) scale(1.08) rotate(6deg);
+    filter: grayscale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(180%, -10%) scale(0.32) rotate(22deg);
+    filter: grayscale(1);
+  }
+}
+@keyframes sendToExile {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1) blur(0px);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(-50%, -56%) scale(1.12);
+    filter: brightness(1.85) saturate(0.25) blur(1px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(165%, 25%) scale(0.18);
+    filter: brightness(2.6) blur(8px);
+  }
+}
+.animate-to-grave {
+  animation: sendToGrave 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-to-exile {
+  animation: sendToExile 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view,
+  .animate-drawer,
+  .animate-modal,
+  .animate-scan-band,
+  .scan-laser::after {
+    animation: none;
+  }
+  .foil-overlay,
+  .card-tilt-inner,
+  .card-glare {
+    transition: none;
+    transform: none;
+  }
+}

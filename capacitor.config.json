@@ -1,0 +1,16 @@
+{
+  "appId": "com.sigilmtg.vault",
+  "appName": "Sigil",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "backgroundColor": "#15171a",
+      "showSpinner": false
+    }
+  }
+}

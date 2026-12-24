@@ -1,0 +1,309 @@
+// Lightweight Scryfall API client with localStorage caching and resilient fallback.
+const CACHE_KEY = 'sigil_scryfall_cache_v1';
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+export function loadScryfallCache() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const now = Date.now();
+    const fresh = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && v._ts && now - v._ts < CACHE_TTL_MS) {
+        fresh[k] = v;
+      }
+    }
+    return fresh;
+  } catch {
+    return {};
+  }
+}
+
+function saveScryfallCache(cache) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function normalizeScryfallCard(card) {
+  const face = card.card_faces?.[0] || {};
+  const imageUris = card.image_uris || face.image_uris || {};
+  const typeLine = card.type_line || face.type_line || 'Card';
+  const superType = getSuperType(typeLine);
+  const usd = card.prices?.usd ? parseFloat(card.prices.usd) : null;
+  const usdFoil = card.prices?.usd_foil ? parseFloat(card.prices.usd_foil) : null;
+  const eur = card.prices?.eur ? parseFloat(card.prices.eur) : null;
+  const eurFoil = card.prices?.eur_foil ? parseFloat(card.prices.eur_foil) : null;
+  const frameEffects = card.frame_effects || [];
+  const promoTypes = card.promo_types || [];
+
+  return {
+    name: card.name,
+    manaCost: card.mana_cost || face.mana_cost || '',
+    cmc: typeof card.cmc === 'number' ? card.cmc : 0,
+    colors: card.colors || face.colors || [],
+    colorIdentity: card.color_identity || [],
+    typeLine,
+    superType,
+    rarity: card.rarity || 'common',
+    set: (card.set || '').toUpperCase(),
+    setName: card.set_name || '',
+    collectorNumber: card.collector_number || '',
+    releasedAt: card.released_at || '',
+    borderColor: card.border_color || 'black',
+    frameEffects,
+    promoTypes,
+    oracleText: card.oracle_text || face.oracle_text || '',
+    power: card.power || face.power || null,
+    toughness: card.toughness || face.toughness || null,
+    loyalty: card.loyalty || face.loyalty || null,
+    defense: card.defense || face.defense || null,
+    usd: usd ?? undefined,
+    usdFoil: usdFoil ?? undefined,
+    eur: eur ?? undefined,
+    eurFoil: eurFoil ?? undefined,
+    legalities: card.legalities || {},
+    imageNormal: imageUris.normal || imageUris.large || null,
+    imageSmall: imageUris.small || imageUris.normal || null,
+    imageArtCrop: imageUris.art_crop || imageUris.normal || null,
+    artist: card.artist || null,
+    scryfallUri: card.scryfall_uri || null,
+    purchaseUris: card.purchase_uris || null,
+    _ts: Date.now(),
+  };
+}
+
+// In-memory cache of alternate printings per card name
+const PRINTS_CACHE = new Map();
+
+export async function fetchCardPrints(cardName) {
+  const key = cardName.trim().toLowerCase();
+  if (PRINTS_CACHE.has(key)) return PRINTS_CACHE.get(key);
+  try {
+    const safeName = cardName.replace(/["\\]/g, '').trim();
+    if (!safeName) return [];
+    const q = `!"${safeName}" game:paper`;
+    const res = await fetch(
+      `https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=prints&order=released`
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const prints = (json.data || [])
+      .map(normalizeScryfallCard)
+      .filter((p) => p.imageNormal || p.imageSmall);
+    if (PRINTS_CACHE.size >= 200) {
+      const oldestKey = PRINTS_CACHE.keys().next().value;
+      if (oldestKey) PRINTS_CACHE.delete(oldestKey);
+    }
+    PRINTS_CACHE.set(key, prints);
+    return prints;
+  } catch {
+    return [];
+  }
+}
+
+export function getPrintTreatmentLabel(card) {
+  if (!card) return '';
+  if (card.borderColor === 'borderless') return 'Borderless';
+  if (card.frameEffects?.includes('showcase')) return 'Showcase';
+  if (card.frameEffects?.includes('extendedart')) return 'Extended';
+  if (card.frameEffects?.includes('inverted')) return 'Inverted';
+  if (card.promoTypes?.includes('retroframe') || card.frameEffects?.includes('etched')) return 'Special';
+  return '';
+}
+
+// Exact hypergeometric probability P(X >= k) drawing n cards from population N containing K successes
+function comb(n, k) {
+  if (k < 0 || k > n) return 0;
+  if (k === 0 || k === n) return 1;
+  let r = 1;
+  const kk = Math.min(k, n - k);
+  for (let i = 1; i <= kk; i++) {
+    r = (r * (n - kk + i)) / i;
+  }
+  return r;
+}
+
+export function hypergeometricAtLeast(N, K, n, k = 1) {
+  if (N <= 0 || K <= 0 || n <= 0) return 0;
+  const denom = comb(N, n);
+  if (!denom) return 0;
+  let p = 0;
+  const maxX = Math.min(K, n);
+  for (let x = k; x <= maxX; x++) {
+    p += (comb(K, x) * comb(N - K, n - x)) / denom;
+  }
+  return Math.max(0, Math.min(1, p));
+}
+
+// Parse pasted Arena / MTGO / Moxfield / Archidekt decklist text
+export function parseDecklistText(rawText = '') {
+  const lines = rawText.split(/\r?\n/);
+  const parsed = [];
+  let currentBoard = 'main';
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+    const low = line.toLowerCase();
+    if (low === 'commander' || low === 'commander:') { currentBoard = 'commander'; continue; }
+    if (low === 'sideboard' || low === 'sideboard:' || low === 'sb:') { currentBoard = 'sideboard'; continue; }
+    if (low === 'deck' || low === 'deck:' || low === 'main' || low === 'mainboard') { currentBoard = 'main'; continue; }
+    if (low === 'maybeboard' || low === 'considering') continue;
+
+    // Supports: "4 Lightning Bolt", "1x Sol Ring (CMM) 410", "2 Brainstorm [MH2]"
+    const m = line.match(/^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+\d+[a-z★]?)?)?(?:\s+\*F\*)?$/i);
+    if (!m) continue;
+    const qty = Math.max(1, parseInt(m[1], 10) || 1);
+    const name = m[2].replace(/\s+\*F\*\s*$/i, '').trim();
+    if (!name) continue;
+    const existing = parsed.find((x) => x.name.toLowerCase() === name.toLowerCase() && x.board === currentBoard);
+    if (existing) existing.qty += qty;
+    else parsed.push({ name, qty, board: currentBoard, proxy: false });
+  }
+  return parsed;
+}
+
+export function getSuperType(typeLine = '') {
+  const t = typeLine.toLowerCase();
+  if (t.includes('land')) return 'Land';
+  if (t.includes('creature')) return 'Creature';
+  if (t.includes('planeswalker')) return 'Planeswalker';
+  if (t.includes('instant')) return 'Instant';
+  if (t.includes('sorcery')) return 'Sorcery';
+  if (t.includes('artifact')) return 'Artifact';
+  if (t.includes('enchantment')) return 'Enchantment';
+  return 'Other';
+}
+
+export async function hydrateCardsFromScryfall(names, existingCache = {}) {
+  const cache = { ...existingCache };
+  const missing = [...new Set(names)].filter((n) => !cache[n]?.imageNormal);
+  if (missing.length === 0) return cache;
+
+  // Scryfall /cards/collection accepts up to 75 identifiers per POST
+  const chunks = [];
+  for (let i = 0; i < missing.length; i += 70) {
+    chunks.push(missing.slice(i, i + 70));
+  }
+
+  for (const chunk of chunks) {
+    try {
+      const res = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifiers: chunk.map((name) => ({ name })),
+        }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const card of json.data || []) {
+        const normalized = normalizeScryfallCard(card);
+        cache[card.name] = normalized;
+        // Also index front face name for MDFCs like Clearwater Pathway // Murkwater Pathway
+        if (card.name.includes(' // ')) {
+          const front = card.name.split(' // ')[0];
+          cache[front] = { ...normalized, name: front };
+        }
+      }
+    } catch {
+      // Offline or blocked — keep graceful fallback
+    }
+  }
+
+  saveScryfallCache(cache);
+  return cache;
+}
+
+export async function searchScryfallCards(query, signal) {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+  const res = await fetch(
+    `https://api.scryfall.com/cards/search?q=${encodeURIComponent(trimmed)}&unique=cards&order=edhrec`,
+    { signal }
+  );
+  if (!res.ok) return [];
+  const json = await res.json();
+  return (json.data || []).slice(0, 18).map(normalizeScryfallCard);
+}
+
+export function parseManaCost(cost = '') {
+  const matches = cost.match(/\{[^}]+\}/g);
+  return matches || [];
+}
+
+export function formatUSD(amount, currency = null) {
+  const val = Number.isFinite(amount) ? amount : 0;
+  const activeCurrency =
+    currency || (typeof window !== 'undefined' && window.__SIGIL_CURRENCY) || 'USD';
+  const converted = activeCurrency === 'EUR' ? val * 0.92 : val;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: activeCurrency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(converted);
+}
+
+export function downloadTextFile(filename, content, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function csvEscapeCell(value) {
+  let s = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+export function exportCollectionCSV(entries, getCard) {
+  const header = ['Name', 'Qty', 'Finish', 'Condition', 'Binder', 'Set', 'Rarity', 'Unit Price (USD)', 'Total (USD)'];
+  const rows = entries.map((e) => {
+    const card = getCard(e.name);
+    const unit = e.foil ? (card.usdFoil ?? (card.usd || 0) * 1.6) : (card.usd || 0);
+    return [
+      csvEscapeCell(e.name),
+      e.qty,
+      e.foil ? 'Foil' : 'Non-Foil',
+      csvEscapeCell(e.condition),
+      csvEscapeCell(e.binder || ''),
+      card.set || '',
+      card.rarity || '',
+      unit.toFixed(2),
+      (unit * e.qty).toFixed(2),
+    ].join(',');
+  });
+  downloadTextFile('vellum-collection.csv', [header.join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+}
+
+export function formatDecklistText(deck) {
+  const lines = [];
+  const cmdr = deck.cards.filter((c) => c.board === 'commander');
+  const main = deck.cards.filter((c) => c.board === 'main');
+  const side = deck.cards.filter((c) => c.board === 'sideboard');
+  if (cmdr.length) {
+    lines.push('Commander');
+    cmdr.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+    lines.push('');
+  }
+  lines.push('Deck');
+  main.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+  if (side.length) {
+    lines.push('');
+    lines.push('Sideboard');
+    side.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+  }
+  return lines.join('\n');
+}
