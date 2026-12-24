@@ -61,6 +61,7 @@ import { TradeListView, decodeTradePayload } from './views/TradeListView.jsx';
 import { BuyListView } from './views/BuyListView.jsx';
 import { AtlasView } from './views/AtlasView.jsx';
 import { AccountView } from './views/AccountView.jsx';
+import { LandingView } from './views/LandingView.jsx';
 import {
   buildPlayableAtlasDeck,
   suggestAtlasCategory,
@@ -119,6 +120,15 @@ export default function App() {
   );
   const [firebaseConfig, setFirebaseConfig] = useState(() => getFirebaseConfig());
   const [firebaseUser, setFirebaseUser] = useState(null);
+  const [authReady, setAuthReady] = useState(() => !getFirebaseConfig());
+  const [guestEntered, setGuestEntered] = useState(() => {
+    try {
+      return localStorage.getItem('vellum_guest_entered') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [accountInitialTab, setAccountInitialTab] = useState('signin');
   const [firebaseBusy, setFirebaseBusy] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -143,6 +153,13 @@ export default function App() {
   const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
   const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
   const initialSharedDeck = useMemo(() => decodeDeckPayload(window.location.hash), []);
+  const hasDirectEntryHash = useMemo(() => {
+    const h = window.location.hash;
+    return Boolean(
+      parseInviteHash(h) ||
+      ['#scan', '#brew', '#collection', '#atlas', '#account'].includes(h)
+    );
+  }, []);
   const initialRoute = useMemo(() => {
     if (initialShared) return 'tradelist';
     if (initialSharedDeck) return 'decks';
@@ -268,10 +285,15 @@ export default function App() {
   useEffect(() => {
     let unsub = () => {};
     let alive = true;
+    const readyTimer = setTimeout(() => {
+      if (alive) setAuthReady(true);
+    }, 1200);
     completeGoogleRedirectFirebase().catch(() => {});
     subscribeFirebaseAuth((u) => {
       if (!alive) return;
+      clearTimeout(readyTimer);
       setFirebaseUser(u);
+      setAuthReady(true);
       if (!u) {
         cloudHydratedUidRef.current = null;
         checkedCloudUidRef.current = null;
@@ -284,10 +306,14 @@ export default function App() {
         else if (typeof fn === 'function') fn();
       })
       .catch(() => {
-        if (alive) setFirebaseUser(null);
+        if (alive) {
+          setFirebaseUser(null);
+          setAuthReady(true);
+        }
       });
     return () => {
       alive = false;
+      clearTimeout(readyTimer);
       unsub();
     };
   }, [firebaseConfig?.projectId]);
@@ -573,6 +599,13 @@ export default function App() {
       cloudHydratedUidRef.current = null;
       checkedCloudUidRef.current = null;
       setCloudSyncStatus('idle');
+      setGuestEntered(false);
+      try {
+        localStorage.removeItem('vellum_guest_entered');
+      } catch {
+        // ignore
+      }
+      setView('overview');
       notify('Signed out of Vellum Cloud');
     } finally {
       setFirebaseBusy(false);
@@ -1777,6 +1810,93 @@ export default function App() {
   }, [atlasPlaytestDeck, sharedDeck, decks]);
 
   const hideAppChrome = view === 'playtest' && inCombatMode;
+  const showLanding = !firebaseUser && !guestEntered && !sharedTrade && !sharedDeck && !hasDirectEntryHash;
+
+  if (showLanding && !authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <VellumMark className="w-8 h-8 text-[var(--ink)] opacity-60 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (showLanding) {
+    return (
+      <>
+        <LandingView
+          getCard={getCard}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode((d) => !d)}
+          firebaseConfigured={Boolean(firebaseConfig)}
+          firebaseBusy={firebaseBusy}
+          isInstalled={isInstalled}
+          onInstallClick={handleInstallClick}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailAuth={(mode) => {
+            setAccountInitialTab(mode === 'signup' ? 'signup' : 'signin');
+            setGuestEntered(true);
+            setView('account');
+          }}
+          onEnterGuest={(targetView = 'overview') => {
+            setGuestEntered(true);
+            try {
+              localStorage.setItem('vellum_guest_entered', '1');
+            } catch {
+              // ignore
+            }
+            setView(targetView);
+          }}
+        />
+        {showInstallModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/45 backdrop-blur-[2px]"
+            onClick={() => setShowInstallModal(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Install Vellum Deck Studio"
+          >
+            <div
+              className="animate-modal w-full max-w-md rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+              style={{ boxShadow: 'var(--shadow-float)' }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="Vellum icon" className="w-11 h-11 rounded-xl border border-[var(--line)]" />
+                  <div>
+                    <h2 className="text-[18px] font-semibold tracking-[-0.02em]">Install Vellum</h2>
+                    <p className="text-[12px] text-[var(--ink-muted)]">Native app feel · Offline vault access</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowInstallModal(false)}
+                  className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-3 text-[13px] text-[var(--ink-secondary)]">
+                <div className="p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 space-y-1">
+                  <div className="font-semibold text-[var(--ink)]">iPhone / iPad (Safari)</div>
+                  <p className="text-[12.5px]">Tap the <strong>Share</strong> button, then choose <strong>Add to Home Screen</strong>. Vellum launches full-screen with its own icon and camera scanner.</p>
+                </div>
+                <div className="p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 space-y-1">
+                  <div className="font-semibold text-[var(--ink)]">Android / Chrome / Edge</div>
+                  <p className="text-[12.5px]">Open the browser menu and select <strong>Install app</strong> (or click the install icon in the address bar).</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowInstallModal(false)}
+                className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium hover:opacity-90 cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row">
@@ -2138,6 +2258,7 @@ export default function App() {
             onExportVault={handleExportVaultBackup}
             onRestoreVault={handleRestoreVaultBackup}
             onNotify={notify}
+            initialAuthTab={accountInitialTab}
           />
         )}
 
@@ -2337,6 +2458,23 @@ export default function App() {
               Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved/endorsed by Wizards.
             </span>
             <span className="inline-flex items-center gap-3">
+              {!firebaseUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuestEntered(false);
+                    try {
+                      localStorage.removeItem('vellum_guest_entered');
+                    } catch {
+                      // ignore
+                    }
+                    window.scrollTo(0, 0);
+                  }}
+                  className="underline hover:text-[var(--ink)] cursor-pointer"
+                >
+                  About Vellum
+                </button>
+              )}
               <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">
                 Privacy
               </a>

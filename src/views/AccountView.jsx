@@ -65,8 +65,9 @@ export function AccountView({
   onExportVault,
   onRestoreVault,
   onNotify,
+  initialAuthTab = 'signin',
 }) {
-  const [authTab, setAuthTab] = useState('signin'); // 'signin' | 'signup' | 'reset'
+  const [authTab, setAuthTab] = useState(initialAuthTab); // 'signin' | 'signup' | 'reset'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayNameInput, setDisplayNameInput] = useState('');
@@ -81,6 +82,12 @@ export function AccountView({
   const [newLocalName, setNewLocalName] = useState('');
   const [editingLocalName, setEditingLocalName] = useState(activeAccount?.name || '');
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (initialAuthTab === 'signin' || initialAuthTab === 'signup' || initialAuthTab === 'reset') {
+      setAuthTab(initialAuthTab);
+    }
+  }, [initialAuthTab]);
 
   useEffect(() => {
     setEditDisplayName(firebaseUser?.displayName || '');
