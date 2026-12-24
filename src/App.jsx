@@ -1783,6 +1783,13 @@ export default function App() {
 
   const handleAddModalSelect = (card, opts) => {
     cacheDiscoveredCards([card]);
+    if (card?.set && card?.collectorNumber) {
+      setCustomCatalog((prev) => ({ ...prev, [card.name]: card }));
+      setPrintPrefs((prev) => ({
+        ...prev,
+        [card.name]: { set: card.set, collectorNumber: card.collectorNumber },
+      }));
+    }
     if (addModal.mode === 'deck' && addModal.deckId) {
       handleAddCardToDeck(addModal.deckId, card.name, opts.qty);
     } else if (addModal.mode === 'atlas_pool') {

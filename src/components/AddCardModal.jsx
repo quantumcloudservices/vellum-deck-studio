@@ -4,6 +4,7 @@ import { searchScryfallCards, formatUSD } from '../services/scryfall.js';
 import { CardArtwork } from './CardArtwork.jsx';
 import { CardHoverPreview } from './CardHoverPreview.jsx';
 import { ManaCost } from './ManaSymbols.jsx';
+import { PrintPickerModal } from './PrintPickerModal.jsx';
 
 export function AddCardModal({
   open,
@@ -29,6 +30,7 @@ export function AddCardModal({
   const [allocation, setAllocation] = useState('collection'); // 'collection' | 'regular_deck' | 'atlas_pool' | 'atlas_core' | 'atlas_deck_pool'
   const [allocDeckId, setAllocDeckId] = useState('');
   const [hoverPreview, setHoverPreview] = useState(null);
+  const [pickingCard, setPickingCard] = useState(null); // asks for print before adding to collection/deck
   const inputRef = useRef(null);
 
   useEffect(() => {
@@ -36,10 +38,12 @@ export function AddCardModal({
       setTimeout(() => inputRef.current?.focus(), 60);
       setAllocation('collection');
       setAllocDeckId('');
+      setPickingCard(null);
     } else {
       setQuery('');
       setResults([]);
       setError('');
+      setPickingCard(null);
     }
   }, [open]);
 
@@ -294,21 +298,39 @@ export function AddCardModal({
                     {formatUSD(foil ? (card.usdFoil ?? (card.usd || 0) * 1.6) : (card.usd || 0))}
                   </span>
                   <button
-                    onClick={() =>
-                      onSelectCard(card, {
-                        qty,
-                        foil,
-                        condition,
-                        binder,
-                        allocation: mode === 'collection' ? allocation : mode,
-                        allocDeckId: mode === 'collection' ? allocDeckId : '',
-                      })
-                    }
+                    type="button"
+                    onClick={() => {
+                      setHoverPreview(null);
+                      if (mode === 'wishlist') {
+                        onSelectCard(card, { qty, foil, condition, binder, allocation: mode, allocDeckId: '' });
+                      } else {
+                        setPickingCard(card);
+                      }
+                    }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium hover:opacity-90 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Add
+                    {mode === 'wishlist' ? 'Add' : 'Choose Print'}
                   </button>
+                  {mode !== 'wishlist' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectCard(card, {
+                          qty,
+                          foil,
+                          condition,
+                          binder,
+                          allocation: mode === 'collection' ? allocation : mode,
+                          allocDeckId: mode === 'collection' ? allocDeckId : '',
+                        })
+                      }
+                      className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] underline cursor-pointer hidden sm:inline"
+                      title={`Quick add default print (${card.set})`}
+                    >
+                      Quick
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -316,6 +338,25 @@ export function AddCardModal({
         </div>
       </div>
       <CardHoverPreview preview={hoverPreview} />
+      <PrintPickerModal
+        cardName={pickingCard?.name || null}
+        currentSet={pickingCard?.set || ''}
+        currentCollectorNumber={pickingCard?.collectorNumber || ''}
+        currentFoil={foil}
+        confirmLabel={`Adds ${qty}× to ${mode === 'deck' ? targetDeckName || 'Deck' : mode === 'atlas_pool' ? 'Atlas Pool' : mode === 'atlas_core' ? targetDeckName || 'Atlas Deck' : binder}`}
+        onClose={() => setPickingCard(null)}
+        onSelectPrint={(selectedPrint, chosenFoil) => {
+          onSelectCard(selectedPrint, {
+            qty,
+            foil: Boolean(chosenFoil),
+            condition,
+            binder,
+            allocation: mode === 'collection' ? allocation : mode,
+            allocDeckId: mode === 'collection' ? allocDeckId : '',
+          });
+          setPickingCard(null);
+        }}
+      />
     </div>
   );
 }

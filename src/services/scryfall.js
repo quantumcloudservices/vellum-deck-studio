@@ -76,6 +76,7 @@ export function normalizeScryfallCard(card) {
     borderColor: card.border_color || 'black',
     frameEffects,
     promoTypes,
+    finishes: Array.isArray(card.finishes) ? card.finishes : [],
     oracleText: card.oracle_text || face.oracle_text || '',
     power: card.power || face.power || null,
     toughness: card.toughness || face.toughness || null,
@@ -146,7 +147,8 @@ export function getPrintTreatmentLabel(card) {
   if (card.frameEffects?.includes('showcase')) return 'Showcase';
   if (card.frameEffects?.includes('extendedart')) return 'Extended';
   if (card.frameEffects?.includes('inverted')) return 'Inverted';
-  if (card.promoTypes?.includes('retroframe') || card.frameEffects?.includes('etched')) return 'Special';
+  if (card.frameEffects?.includes('etched') || card.finishes?.includes('etched')) return 'Etched';
+  if (card.promoTypes?.includes('retroframe') || card.frameEffects?.includes('retro')) return 'Retro';
   return '';
 }
 

@@ -1111,8 +1111,27 @@ const ANY_NUMBER_CARDS = new Set([
                       >
                         <CardArtwork card={card} className="w-full h-full" />
 
+                        {/* Delete card button (top-right, above hover preview) */}
+                        {!isSharedView && (
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHoverPreview(null)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHoverPreview(null);
+                              onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -entry.qty);
+                            }}
+                            className="absolute top-2 right-2 z-20 p-1.5 rounded-full bg-black/75 text-white hover:bg-[#b83324] backdrop-blur-sm opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                            title={`Remove ${entry.name} from deck`}
+                            aria-label={`Remove ${entry.name} from deck`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+
                         <div
-                          className="absolute bottom-2 inset-x-2 flex items-center justify-between opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                          className="absolute bottom-2 inset-x-2 z-20 flex items-center justify-between opacity-100 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                          onMouseEnter={() => setHoverPreview(null)}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center rounded-full bg-black/75 text-white overflow-hidden">
@@ -1255,6 +1274,17 @@ const ANY_NUMBER_CARDS = new Set([
                             title="Move between Main and Sideboard"
                           >
                             {entry.board === 'sideboard' ? '→Main' : '→Side'}
+                          </button>
+                        )}
+                        {!isSharedView && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -entry.qty)}
+                            className="p-1 rounded-md text-[var(--ink-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                            title={`Remove ${entry.name} from deck`}
+                            aria-label={`Remove ${entry.name} from deck`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>

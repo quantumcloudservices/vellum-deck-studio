@@ -14,6 +14,7 @@ import {
   X,
   FolderPlus,
   Pencil,
+  Trash2,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
@@ -566,9 +567,23 @@ export function CollectionView({
               >
                 <CardArtwork card={item.card} foil={item.foil} tilt className="w-full h-full" />
 
-                {/* Hover quick controls */}
+                {/* Delete button (top-right, above tilt stacking context) */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteEntry(item.id);
+                  }}
+                  className="absolute top-2 right-2 z-20 p-1.5 rounded-full bg-black/75 text-white hover:bg-[#b83324] backdrop-blur-sm opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 cursor-pointer"
+                  title={`Remove ${item.name} from collection`}
+                  aria-label={`Remove ${item.name} from collection`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+
+                {/* Hover quick controls (z-20 lifts above CardArtwork tilt z-index: 5) */}
                 <div
-                  className="absolute bottom-2 inset-x-2 flex items-center justify-between gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+                  className="absolute bottom-2 inset-x-2 z-20 flex items-center justify-between gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="inline-flex items-center rounded-full bg-black/75 text-white backdrop-blur-sm overflow-hidden">
@@ -738,14 +753,26 @@ export function CollectionView({
                   <td className="py-2.5 px-2 text-right font-mono-num text-[12px] font-medium text-[var(--ink)] whitespace-nowrap">
                     {formatUSD(item.totalPrice)}
                   </td>
-                  <td className="py-2.5 pr-3 text-right">
-                    <button
-                      onClick={() => onAddToWishlist(item.name)}
-                      className="p-1.5 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-                      title="Add to Buy List"
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5" />
-                    </button>
+                  <td className="py-2.5 pr-3 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onAddToWishlist(item.name)}
+                        className="p-1.5 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                        title="Add to Buy List"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteEntry(item.id)}
+                        className="p-1.5 rounded-md text-[var(--ink-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                        title={`Delete ${item.name} from collection`}
+                        aria-label={`Delete ${item.name} from collection`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
