@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Vellum Deck Studio</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; background: #0c0c0e; color: #eae6df; max-width: 720px; margin: 48px auto; padding: 0 20px; line-height: 1.65; }
+      h1 { font-size: 28px; margin-bottom: 6px; letter-spacing: -0.02em; }
+      h2 { font-size: 17px; margin-top: 28px; color: #e0d2b5; }
+      p, li { color: #c7c3bc; font-size: 14.5px; }
+      a { color: #e0d2b5; }
+      .meta { font-size: 12.5px; color: #8c8882; margin-bottom: 24px; }
+    </style>
+  </head>
+  <body>
+    <h1>Privacy Policy</h1>
+    <p class="meta">Vellum Deck Studio · Last updated December 24, 2026</p>
+
+    <p>Vellum Deck Studio ("Vellum") is designed to keep your Magic: The Gathering collection, decks, and Atlas pools private. This policy explains what data is processed and how you control it.</p>
+
+    <h2>1. Local-First Storage</h2>
+    <p>By default, all collection entries, binders, decks, Atlas pools, wishlists, and scanner settings are stored locally inside your browser (<code>localStorage</code> and <code>IndexedDB</code>). No account is required to use Vellum locally.</p>
+
+    <h2>2. Optional Cloud Sign-In &amp; Sync (Firebase)</h2>
+    <p>If you choose to sign in with Google or Email/Password, Vellum uses Google Firebase Authentication and Cloud Firestore to save your vault so you can access it across devices:</p>
+    <ul>
+      <li>Authentication stores your email, display name, profile photo URL (from Google, if applicable), and Firebase user ID.</li>
+      <li>Your synced vault is stored under your private user path (<code>/users/{uid}/vaults/default</code>) and protected by strict Firestore security rules so only you can read or write it.</li>
+      <li>Vellum does not sell, rent, or share your personal information or card inventory with advertisers or data brokers.</li>
+    </ul>
+
+    <h2>3. External Services</h2>
+    <ul>
+      <li><strong>Scryfall API:</strong> Card searches, artwork, rules text, and market price snapshots are fetched directly from <code>api.scryfall.com</code> and <code>cards.scryfall.io</code>.</li>
+      <li><strong>Optional Caster APIs:</strong> If you supply your own OpenAI or ElevenLabs key inside Playtest Caster Studio, that key stays in your browser's local storage and is sent only to the provider you selected.</li>
+      <li><strong>Camera Scanner:</strong> Camera frames are processed locally in your browser with Tesseract.js OCR and are not uploaded to Vellum cloud storage.</li>
+    </ul>
+
+    <h2>4. Account &amp; Data Deletion</h2>
+    <p>You can delete your cloud account and synced Firestore vault at any time inside the app: open <strong>Accounts &amp; Device Vault → Delete cloud account</strong>. You can also export a full JSON backup beforehand or clear browser storage to erase local data.</p>
+
+    <h2>5. Fan Content Notice</h2>
+    <p>Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards of the Coast.</p>
+
+    <p><a href="./">← Back to Vellum Deck Studio</a></p>
+  </body>
+</html>

@@ -27,6 +27,7 @@ export function AccountModal({
   onGoogleSignIn,
   onEmailSignIn,
   onCloudSignOut,
+  onDeleteCloudAccount,
   onPushCloud,
   onPullCloud,
   onClose,
@@ -46,6 +47,7 @@ export function AccountModal({
   const [authEmail, setAuthEmail] = useState('');
   const [authPass, setAuthPass] = useState('');
   const [createEmailMode, setCreateEmailMode] = useState(false);
+  const [confirmDeleteCloud, setConfirmDeleteCloud] = useState(false);
   const [fbError, setFbError] = useState('');
 
   React.useEffect(() => {
@@ -370,6 +372,47 @@ export function AccountModal({
                     Pull Vault from Cloud
                   </button>
                 </div>
+                <div className="pt-2 border-t border-[var(--line)]/60 flex items-center justify-between gap-2 text-[10.5px]">
+                  <div className="flex items-center gap-2 text-[var(--ink-muted)]">
+                    <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">Privacy</a>
+                    <a href={`${import.meta.env.BASE_URL}terms.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">Terms</a>
+                  </div>
+                  {confirmDeleteCloud ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={firebaseBusy}
+                        onClick={async () => {
+                          setFbError('');
+                          try {
+                            await onDeleteCloudAccount?.();
+                            setConfirmDeleteCloud(false);
+                          } catch (err) {
+                            setFbError(err?.message || 'Could not delete account.');
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded bg-[var(--danger)] text-white font-semibold cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCloud(false)}
+                        className="text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCloud(true)}
+                      className="text-[var(--ink-muted)] hover:text-[var(--danger)] underline cursor-pointer"
+                    >
+                      Delete cloud account
+                    </button>
+                  )}
+                </div>
               </div>
             ) : firebaseConfig ? (
               <div className="space-y-2.5 p-3 rounded-xl border border-[var(--line)] bg-[var(--bg)]/50">
@@ -479,7 +522,10 @@ export function AccountModal({
               <p className="text-[11px] text-[var(--danger)] leading-snug">{fbError}</p>
             )}
             <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-              Local device accounts stay completely isolated until you connect a Firebase Spark project and push/pull your vault.
+              Local device accounts stay completely isolated until you connect a Firebase Spark project and push/pull your vault.{' '}
+              <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">Privacy Policy</a>
+              {' · '}
+              <a href={`${import.meta.env.BASE_URL}terms.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">Terms</a>
             </p>
           </div>
         </div>

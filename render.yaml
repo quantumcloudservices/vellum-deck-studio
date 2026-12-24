@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: vellum-pvp-relay
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node relay-server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGIN
+        value: https://quantumcloudservices.github.io

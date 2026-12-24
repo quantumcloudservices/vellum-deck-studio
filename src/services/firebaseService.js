@@ -193,3 +193,27 @@ export async function pullVaultFromFirestore(uid) {
   const snap = await getDoc(ref);
   return snap.exists() ? snap.data() : null;
 }
+
+export async function deleteCloudAccountAndVault() {
+  const { auth, db } = await getFirebaseClients();
+  const user = auth.currentUser;
+  if (!user) throw new Error('No cloud user signed in.');
+  const [{ doc, deleteDoc }, { deleteUser }] = await Promise.all([
+    import('firebase/firestore'),
+    import('firebase/auth'),
+  ]);
+  // Delete Firestore vault document first while still authenticated
+  try {
+    await deleteDoc(doc(db, 'users', user.uid, 'vaults', 'default'));
+  } catch {
+    // non-fatal if vault doc does not exist yet
+  }
+  try {
+    await deleteUser(user);
+  } catch (err) {
+    if (err?.code === 'auth/requires-recent-login') {
+      throw new Error('For security, please sign out and sign back in before deleting your account.');
+    }
+    throw new Error(formatAuthError(err));
+  }
+}

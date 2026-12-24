@@ -18,6 +18,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
+import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
 import { ColorIdentityPips, ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
 import {
   downloadTextFile,
@@ -188,6 +189,7 @@ export function DecksView({
   const [mvFilter, setMvFilter] = useState(null);
   const [folderFilter, setFolderFilter] = useState('All');
   const [copied, setCopied] = useState(false);
+  const [hoverPreview, setHoverPreview] = useState(null);
 
   const activeDeck = decks.find((d) => d.id === activeDeckId) || null;
 
@@ -1029,6 +1031,13 @@ const ANY_NUMBER_CARDS = new Set([
                     <div key={`${entry.board}-${entry.name}`} className="group flex flex-col">
                       <div
                         onClick={() => onInspectCard(entry.name)}
+                        onMouseEnter={(e) =>
+                          setHoverPreview({ card, name: entry.name, x: e.clientX, y: e.clientY })
+                        }
+                        onMouseMove={(e) =>
+                          setHoverPreview((p) => (p ? { ...p, x: e.clientX, y: e.clientY } : null))
+                        }
+                        onMouseLeave={() => setHoverPreview(null)}
                         className="relative aspect-[63/88] rounded-[10px] overflow-hidden cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
                         style={{ boxShadow: 'var(--shadow-card)' }}
                       >
@@ -1195,6 +1204,7 @@ const ANY_NUMBER_CARDS = new Set([
         onClose={() => setCreateModalOpen(false)}
         onCreate={onCreateDeck}
       />
+      <CardHoverPreview preview={hoverPreview} />
     </div>
   );
 }

@@ -5813,7 +5813,11 @@ export function PlaytestView({
               <span className="font-mono-num text-[15px] font-semibold text-[var(--ink)] leading-none">{player.hand.length}</span>
             </div>
             <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar pt-5 -mt-3 pb-2 px-2">
-              <div className="flex items-center gap-2 sm:gap-2.5 w-max mx-auto">
+              <div
+                className={`flex items-center w-max mx-auto ${
+                  showCoach && player.hand.length >= 8 ? 'gap-1.5' : 'gap-2 sm:gap-2.5'
+                }`}
+              >
 
               {player.hand.length === 0 ? (
                 <span className="text-[12px] text-[var(--ink-muted)] py-5">Hand is empty — click Draw or Library</span>
@@ -5837,7 +5841,11 @@ export function PlaytestView({
                       onMouseMove={moveHover}
                       onMouseLeave={hideHover}
                       onClick={() => handlePlayFromHand(item)}
-                      className={`group relative w-[88px] sm:w-[100px] lg:w-[114px] xl:w-[128px] aspect-[63/88] rounded-[9px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:-translate-y-3.5 hover:scale-[1.08] hover:z-30 hover:ring-2 hover:ring-[#e0d2b5] hover:shadow-2xl ${
+                      className={`group relative aspect-[63/88] rounded-[9px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:-translate-y-3.5 hover:scale-[1.08] hover:z-30 hover:ring-2 hover:ring-[#e0d2b5] hover:shadow-2xl ${
+                        showCoach && player.hand.length >= 8
+                          ? 'w-[80px] sm:w-[88px] lg:w-[96px] xl:w-[106px]'
+                          : 'w-[88px] sm:w-[100px] lg:w-[114px] xl:w-[128px]'
+                      } ${
                         bottomMode > 0
                           ? 'ring-2 ring-[var(--warning)]'
                           : isPriorityGlow

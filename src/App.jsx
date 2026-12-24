@@ -66,6 +66,7 @@ import {
 import { parseInviteHash } from './services/pvpSession.js';
 import {
   clearFirebaseConfig,
+  deleteCloudAccountAndVault,
   getFirebaseConfig,
   isFirebaseEnvConfigured,
   pullVaultFromFirestore,
@@ -298,6 +299,17 @@ export default function App() {
     try {
       await signOutFirebase();
       notify('Signed out of Firebase Cloud');
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleDeleteCloudAccount = async () => {
+    setFirebaseBusy(true);
+    try {
+      await deleteCloudAccountAndVault();
+      setFirebaseUser(null);
+      notify('Deleted cloud account & Firestore vault (local vault kept intact).');
     } finally {
       setFirebaseBusy(false);
     }
@@ -1844,16 +1856,24 @@ export default function App() {
             <span>
               Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved/endorsed by Wizards.
             </span>
-            <span>
-              Card data &amp; prices via{' '}
-              <a
-                href="https://scryfall.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline hover:text-[var(--ink)]"
-              >
-                Scryfall
+            <span className="inline-flex items-center gap-3">
+              <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">
+                Privacy
               </a>
+              <a href={`${import.meta.env.BASE_URL}terms.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">
+                Terms
+              </a>
+              <span>
+                Card data &amp; prices via{' '}
+                <a
+                  href="https://scryfall.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-[var(--ink)]"
+                >
+                  Scryfall
+                </a>
+              </span>
             </span>
           </footer>
         )}
@@ -1948,6 +1968,7 @@ export default function App() {
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onCloudSignOut={handleCloudSignOut}
+        onDeleteCloudAccount={handleDeleteCloudAccount}
         onPushCloud={handlePushCloudVault}
         onPullCloud={handlePullCloudVault}
         onClose={() => setAccountModalOpen(false)}

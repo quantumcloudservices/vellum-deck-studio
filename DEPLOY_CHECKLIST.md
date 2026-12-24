@@ -2,34 +2,29 @@
 
 ## 1. Firebase SSO / Google Sign-In (`sigil-mtg-vault`)
 - [x] Firebase Spark project created (`sigil-mtg-vault`, \$0 free tier)
-- [x] Web App registered (`Sigil Web`) & Firestore `(default)` DB created
+- [x] Web App registered & Firestore `(default)` DB created
 - [x] Per-UID `firestore.rules` compiled & deployed
-- [ ] **Enable Google Provider** — Firebase Console → Authentication → Sign-in method → Google → Enable (Public-facing name: **Vellum Deck Studio**, select support email → Save)
-- [ ] *(Optional)* **Enable Email/Password Provider** on the same screen
-- [ ] **Authorized Domains** — Authentication → Settings → Authorized domains:
+- [x] **Google Provider Enabled** (Public-facing name: **Vellum Deck Studio**)
+- [x] **Email/Password Provider Enabled**
+- [x] **In-App Delete Cloud Account + Data Control** (`AccountModal` deletes Firestore vault doc + Auth user)
+- [x] **Privacy Policy & Terms of Service pages** hosted live:
+  - Privacy: `https://quantumcloudservices.github.io/vellum-deck-studio/privacy.html`
+  - Terms: `https://quantumcloudservices.github.io/vellum-deck-studio/terms.html`
+- [ ] **Authorized Domains** — Firebase Console → Authentication → Settings → Authorized domains:
   - Keep `localhost` and `sigil-mtg-vault.firebaseapp.com`
   - **Add `quantumcloudservices.github.io`** (required for Google Sign-In on GitHub Pages!)
-  - *(Add any custom domain later too)*
-- [ ] **Google Cloud OAuth Consent Screen** (for public users outside your account):
-  - Set App Name: `Vellum Deck Studio`, Support Email, App Icon, Privacy Policy URL, and Terms URL
-  - Switch publishing status from *Testing* to *In Production* once Privacy/Terms links are live
+- [ ] **Google Cloud OAuth Consent Screen** (for external users):
+  - Set App Name: `Vellum Deck Studio`, Support Email, Privacy Policy URL (`.../privacy.html`), and Terms URL (`.../terms.html`)
+  - Switch publishing status from *Testing* to *In Production*
 
-## 2. GitHub Pages Deployment (Repo Variables)
-In GitHub repo → **Settings → Secrets and variables → Actions → Variables**, add:
-- `VITE_FIREBASE_API_KEY`
-- `VITE_FIREBASE_AUTH_DOMAIN`
-- `VITE_FIREBASE_PROJECT_ID`
-- `VITE_FIREBASE_STORAGE_BUCKET`
-- `VITE_FIREBASE_MESSAGING_SENDER_ID`
-- `VITE_FIREBASE_APP_ID`
+## 2. GitHub Pages Deployment
+- [x] Public GitHub repo created: `https://github.com/quantumcloudservices/vellum-deck-studio`
+- [x] All 6 `VITE_FIREBASE_*` GitHub Actions variables configured
+- [x] GitHub Pages enabled (`build_type: workflow`, HTTPS enforced)
+- [x] Live URL deployed: `https://quantumcloudservices.github.io/vellum-deck-studio/`
 
-*(Firebase client Web SDK config values are intentionally public identifiers; Firestore security is enforced strictly by Auth + `firestore.rules`.)*
-
-Enable **Settings → Pages → Source: GitHub Actions**. Every push to `main` deploys automatically.
-
-## 3. Static-Host Notes & Optional Services
-- **PvP Online Relay:** GitHub Pages serves static files only. To play PvP over the internet outside your home Wi-Fi, deploy `relay-server.mjs` to a free Node host (Render / Fly.io / Railway) with `CORS_ORIGIN=https://quantumcloudservices.github.io` and paste its URL inside Playtest Lobby → Relay Server.
-- **Combat Caster TTS:** The local Python `edge-tts` `/__caster/tts` route only exists in local Vite dev. On public static hosting, users can switch Caster Voice Studio to OpenAI or ElevenLabs (or keep Arena SFX + subtitles).
-- **Legal / WotC Fan Content Policy:** Add a concise footer disclaimer stating Vellum Deck Studio is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy (not approved/endorsed by Wizards).
-- **Scryfall Attribution:** Include a visible credit/link to Scryfall API data & market pricing snapshots.
-- **Abuse Protection (before scaling widely):** Enable **Firebase App Check (reCAPTCHA v3)** and consider an in-app **Privacy Policy & Delete Account** option (required for iOS App Store / Google Play if wrapping with Capacitor later).
+## 3. Legal, Attribution & Optional Hosted Extras
+- [x] **WotC Fan Content Policy** & **Scryfall** attribution footer live in app
+- [x] **1-Click Online PvP Relay Blueprint** added ([render.yaml](./render.yaml) — deploy `relay-server.mjs` to Render free tier with `CORS_ORIGIN=https://quantumcloudservices.github.io`, then paste URL in Playtest Lobby → Relay Server)
+- [ ] *(Optional before high traffic)* **Firebase App Check (reCAPTCHA v3)** — protects Firestore Spark quota from automated abuse
+- [ ] **Combat Caster TTS note:** Local Python `edge-tts` `/__caster/tts` runs only in local Vite dev; public users use built-in Arena SFX + subtitles or their own OpenAI / ElevenLabs API key
