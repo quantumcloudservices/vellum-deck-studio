@@ -4,9 +4,17 @@
 // Environment: PORT (defaults to 8787), CORS_ORIGIN (defaults to '*').
 
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 
 const PORT = Number(process.env.PORT || 8787);
-const CORS_ORIGIN = process.env.CORS_ORIGIN || '';
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const ROOM_TTL_MS = 1000 * 60 * 60 * 4; // 4 hours idle TTL
 const PLAYER_TTL_MS = 1000 * 60 * 30; // 30 minutes inactive TTL
 const MAX_ROOMS = 250;
@@ -14,6 +22,65 @@ const MAX_BODY_BYTES = 500_000;
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
 const WIN_RESERVED_IDS = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
 const VALID_PLAYER_ID = /^[A-Za-z0-9_-]{3,48}$/;
+
+// Bounded free neural TTS cache & rate limiter (edge-tts)
+const TTS_CACHE_DIR = path.join(os.tmpdir(), 'vellum-caster-cache');
+const TTS_CACHE_MAX = 120;
+const TTS_MAX_CONCURRENT = 2;
+const TTS_RATE_PER_MIN = 20;
+const TTS_VOICES = new Set([
+  'en-US-AndrewMultilingualNeural',
+  'en-US-BrianMultilingualNeural',
+  'en-US-GuyNeural',
+  'en-US-ChristopherNeural',
+  'en-US-EricNeural',
+  'en-US-AriaNeural',
+  'en-US-AvaMultilingualNeural',
+  'en-GB-RyanNeural',
+]);
+const OPENAI_VOICES = new Set(['onyx', 'echo', 'ash', 'alloy', 'verse', 'ballad', 'sage', 'fable', 'coral', 'nova', 'shimmer']);
+const ttsRateHits = new Map(); // ip -> timestamps[]
+const ttsCacheOrder = []; // LRU cache keys
+const ttsInflight = new Map();
+let activeTtsJobs = 0;
+
+function allowTtsIp(ip) {
+  const now = Date.now();
+  const hits = (ttsRateHits.get(ip) || []).filter((t) => now - t < 60_000);
+  if (hits.length >= TTS_RATE_PER_MIN) return false;
+  hits.push(now);
+  ttsRateHits.set(ip, hits);
+  return true;
+}
+
+function getSentimentPacing(sentiment = 'neutral') {
+  switch (sentiment) {
+    case 'hype':
+    case 'victory':
+      return { rate: '+14%', pitch: '+6Hz' };
+    case 'entrance':
+      return { rate: '+4%', pitch: '-4Hz' };
+    case 'dramatic':
+    case 'defeat':
+      return { rate: '-8%', pitch: '-6Hz' };
+    default:
+      return { rate: '+2%', pitch: '+0Hz' };
+  }
+}
+
+function rememberTtsFile(key) {
+  const idx = ttsCacheOrder.indexOf(key);
+  if (idx >= 0) ttsCacheOrder.splice(idx, 1);
+  ttsCacheOrder.push(key);
+  while (ttsCacheOrder.length > TTS_CACHE_MAX) {
+    const oldest = ttsCacheOrder.shift();
+    try {
+      fs.unlinkSync(path.join(TTS_CACHE_DIR, `${oldest}.mp3`));
+    } catch {
+      // ignore
+    }
+  }
+}
 
 function isSafePlayerId(id) {
   return typeof id === 'string' && VALID_PLAYER_ID.test(id) && !RESERVED_KEYS.has(id);
@@ -38,11 +105,17 @@ setInterval(prune, 1000 * 60 * 5).unref();
 
 function getCorsHeaders(req) {
   const origin = String(req.headers.origin || '');
-  const allow = CORS_ORIGIN
-    ? (CORS_ORIGIN === '*' ? '*' : CORS_ORIGIN)
-    : (origin && /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin)
-        ? origin
-        : '');
+  let allow = '';
+  if (CORS_ORIGINS.includes('*')) {
+    allow = '*';
+  } else if (origin && CORS_ORIGINS.includes(origin)) {
+    allow = origin;
+  } else if (
+    origin &&
+    /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin)
+  ) {
+    allow = origin;
+  }
   const headers = {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
@@ -74,7 +147,121 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/health' || url.pathname === '/') {
-    sendJson(req, res, 200, { ok: true, service: 'sigil-pvp-relay', activeRooms: rooms.size });
+    sendJson(req, res, 200, {
+      ok: true,
+      service: 'vellum-pvp-caster-relay',
+      activeRooms: rooms.size,
+      ttsAvailable: true,
+    });
+    return;
+  }
+
+  // Optional rate-limited free Neural Voice Caster TTS endpoint (edge-tts)
+  if (url.pathname === '/__caster/tts' && req.method === 'POST') {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'anon').split(',')[0].trim();
+    if (!allowTtsIp(ip)) {
+      sendJson(req, res, 429, { ok: false, error: 'TTS rate limit reached (20 req/min)' });
+      return;
+    }
+    const chunks = [];
+    let byteLen = 0;
+    let tooLarge = false;
+    req.on('data', (c) => {
+      byteLen += c.length;
+      if (byteLen > 8192) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', async () => {
+      if (tooLarge) {
+        sendJson(req, res, 413, { ok: false, error: 'TTS payload too large' });
+        return;
+      }
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const text = String(body.text || '').trim().slice(0, 280);
+        const sentiment = String(body.sentiment || 'neutral');
+        const engine = String(body.engine || 'local');
+        if (!text) {
+          sendJson(req, res, 400, { ok: false, error: 'Empty text' });
+          return;
+        }
+        // Pass-through for user-supplied OpenAI / ElevenLabs keys (user pays their own key, never logged!)
+        if (engine === 'openai' && body.apiKey) {
+          const voice = OPENAI_VOICES.has(body.voice) ? body.voice : 'onyx';
+          const up = await fetch('https://api.openai.com/v1/audio/speech', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${String(body.apiKey).trim()}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice, input: text, response_format: 'mp3' }),
+          });
+          if (!up.ok) {
+            sendJson(req, res, up.status, { ok: false, error: 'OpenAI TTS request failed' });
+            return;
+          }
+          const buf = Buffer.from(await up.arrayBuffer());
+          res.writeHead(200, { 'Content-Type': 'audio/mpeg', ...getCorsHeaders(req) });
+          res.end(buf);
+          return;
+        }
+        const voice = TTS_VOICES.has(body.voice) ? body.voice : 'en-US-AndrewMultilingualNeural';
+        const pacing = getSentimentPacing(sentiment);
+        const key = crypto.createHash('sha1').update(`${voice}|${pacing.rate}|${pacing.pitch}|${text}`).digest('hex');
+        fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+        const mp3Path = path.join(TTS_CACHE_DIR, `${key}.mp3`);
+        const sendCached = () => {
+          rememberTtsFile(key);
+          res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=86400', ...getCorsHeaders(req) });
+          fs.createReadStream(mp3Path).pipe(res);
+        };
+        if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 256) {
+          sendCached();
+          return;
+        }
+        if (ttsInflight.has(key)) {
+          ttsInflight.get(key).then(sendCached).catch(() => sendJson(req, res, 503, { ok: false, error: 'TTS failed' }));
+          return;
+        }
+        if (activeTtsJobs >= TTS_MAX_CONCURRENT) {
+          sendJson(req, res, 503, { ok: false, error: 'Voice relay busy — try again shortly' });
+          return;
+        }
+        activeTtsJobs += 1;
+        const tmpPath = `${mp3Path}.${process.pid}.${Date.now()}.tmp`;
+        const pyScript = `
+import sys, asyncio, edge_tts
+text, rate, pitch, out_path, voice = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+async def main():
+  comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+  await comm.save(out_path)
+asyncio.run(main())
+`;
+        const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+        const job = new Promise((resolve, reject) => {
+          execFile(pyBin, ['-c', pyScript, text, pacing.rate, pacing.pitch, tmpPath, voice], { timeout: 20000, windowsHide: true }, (err) => {
+            if (err || !fs.existsSync(tmpPath) || fs.statSync(tmpPath).size < 256) {
+              try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+              reject(err || new Error('Empty audio'));
+              return;
+            }
+            try { fs.renameSync(tmpPath, mp3Path); } catch { reject(new Error('Rename failed')); return; }
+            resolve();
+          });
+        }).finally(() => {
+          activeTtsJobs = Math.max(0, activeTtsJobs - 1);
+          ttsInflight.delete(key);
+        });
+        ttsInflight.set(key, job);
+        job.then(sendCached).catch(() => sendJson(req, res, 503, { ok: false, error: 'Neural TTS unavailable on host' }));
+      } catch {
+        sendJson(req, res, 400, { ok: false, error: 'Invalid TTS payload' });
+      }
+    });
     return;
   }
 
@@ -290,5 +477,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Sigil PvP Relay listening on http://0.0.0.0:${PORT}`);
+  console.log(`Vellum PvP & Caster Relay listening on http://0.0.0.0:${PORT}`);
 });

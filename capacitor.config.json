@@ -1,6 +1,6 @@
 {
-  "appId": "com.sigilmtg.vault",
-  "appName": "Sigil",
+  "appId": "com.vellumdeckstudio.app",
+  "appName": "Vellum Deck Studio",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

@@ -1,10 +1,9 @@
 services:
   - type: web
     name: vellum-pvp-relay
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: ""
-    startCommand: node relay-server.mjs
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
       - key: CORS_ORIGIN

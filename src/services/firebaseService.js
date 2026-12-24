@@ -136,6 +136,19 @@ async function getFirebaseClients() {
       ]);
       const existing = getApps().find((a) => a.name === 'sigil-cloud');
       const app = existing || initializeApp(cfg, 'sigil-cloud');
+      // Optional zero-cost Firebase App Check (reCAPTCHA v3) when site key is supplied
+      try {
+        const siteKey = import.meta.env?.VITE_FIREBASE_APPCHECK_SITE_KEY || '';
+        if (siteKey && typeof window !== 'undefined') {
+          const { initializeAppCheck, ReCaptchaV3Provider } = await import('firebase/app-check');
+          initializeAppCheck(app, {
+            provider: new ReCaptchaV3Provider(siteKey),
+            isTokenAutoRefreshEnabled: true,
+          });
+        }
+      } catch {
+        // non-fatal if App Check isn't enabled yet
+      }
       return { app, auth: getAuth(app), db: getFirestore(app) };
     })();
   }

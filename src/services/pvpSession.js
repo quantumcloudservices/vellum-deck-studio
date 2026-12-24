@@ -25,7 +25,14 @@ export function getOrCreatePlayerToken() {
 
 export function getRelayBaseUrl() {
   try {
-    return (localStorage.getItem(RELAY_URL_KEY) || '').trim().replace(/\/+$/, '');
+    const saved = (localStorage.getItem(RELAY_URL_KEY) || '').trim().replace(/\/+$/, '');
+    if (saved) return saved;
+  } catch {
+    // ignore
+  }
+  try {
+    const envUrl = (import.meta.env?.VITE_PVP_RELAY_URL || '').trim().replace(/\/+$/, '');
+    return envUrl;
   } catch {
     return '';
   }

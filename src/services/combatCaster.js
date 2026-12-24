@@ -5,6 +5,8 @@
 //   3. Exact same-frame sync for SFX + subtitle ticker + voice (no awkward 3s gap!)
 //   4. Supports 3 voice engines: Free Neural (edge-tts), OpenAI Sentiment, ElevenLabs Studio.
 
+import { getRelayBaseUrl } from './pvpSession.js';
+
 const CASTER_CFG_KEY = 'sigil_caster_config_v1';
 
 export const CASTER_ENGINES = [
@@ -338,7 +340,8 @@ async function fetchDecodedBuffer(text, sentiment, signal = null) {
   }
 
   const job = (async () => {
-    const res = await fetch('/__caster/tts', {
+    const base = getRelayBaseUrl();
+    const res = await fetch(`${base}/__caster/tts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, sentiment, engine: cfg.engine, voice, apiKey }),
