@@ -66,6 +66,7 @@ export function TradeListView({
   getCard,
   sharedSnapshot = null, // non-null when opened via #trade= URL
   onExitShared,
+  onOpenCommunityTrades,
   onInspectCard,
   onNotify,
 }) {
@@ -254,6 +255,15 @@ export function TradeListView({
             {copiedText ? <Check className="w-3.5 h-3.5 text-[var(--positive)]" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedText ? 'Copied Text' : 'Copy Text'}
           </button>
+          {!sharedSnapshot && onOpenCommunityTrades && (
+            <button
+              type="button"
+              onClick={onOpenCommunityTrades}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+            >
+              Sync to Friends
+            </button>
+          )}
           <button
             onClick={handleExportCSV}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"

@@ -33,6 +33,7 @@ export function SmartDeckView({
   onAddMissingToWishlist,
   onInspectCard,
   onNotify,
+  onShareDeckToCommunity,
 }) {
   const [prompt, setPrompt] = useState('dragons creating tokens');
   const [format, setFormat] = useState('Commander');
@@ -536,6 +537,20 @@ export function SmartDeckView({
                   <Play className="w-3.5 h-3.5" />
                   Playtest
                 </button>
+                {onShareDeckToCommunity && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onShareDeckToCommunity({
+                        ...result,
+                        name: deckTitle.trim() || result.name,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/15 border border-white/30 text-white text-[12.5px] font-medium backdrop-blur-sm hover:bg-white/25 cursor-pointer"
+                  >
+                    Post Idea
+                  </button>
+                )}
                 <button
                   onClick={handleSave}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-[#15171a] text-[13px] font-medium hover:bg-white/90 cursor-pointer"

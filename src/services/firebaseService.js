@@ -124,7 +124,7 @@ function mapFirebaseUser(user) {
   };
 }
 
-async function getFirebaseClients() {
+export async function getFirebaseClients() {
   const cfg = getFirebaseConfig();
   if (!cfg) throw new Error('Firebase is not configured yet.');
   if (!appPromise) {

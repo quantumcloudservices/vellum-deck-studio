@@ -18,6 +18,7 @@ import {
   X,
   Compass,
   MessageSquarePlus,
+  Users,
 } from 'lucide-react';
 import {
   CARD_CATALOG,
@@ -62,6 +63,13 @@ import { BuyListView } from './views/BuyListView.jsx';
 import { AtlasView } from './views/AtlasView.jsx';
 import { AccountView } from './views/AccountView.jsx';
 import { LandingView } from './views/LandingView.jsx';
+import { CommunityView } from './views/CommunityView.jsx';
+import {
+  subscribeMyFriendships,
+  subscribeMyTradeProposals,
+  updateTradeProposal,
+} from './services/communityService.js';
+import { applyTradeTransferToVault } from './services/tradeTransfer.js';
 import {
   buildPlayableAtlasDeck,
   suggestAtlasCategory,
@@ -108,6 +116,7 @@ const NAV_ITEMS = [
   { id: 'playtest', label: 'Playtest', short: 'Play', icon: Play },
   { id: 'tradelist', label: 'Trade List', short: 'Trade', icon: Share2 },
   { id: 'buylist', label: 'Buy List', short: 'Buy', icon: ShoppingBag },
+  { id: 'community', label: 'Community', short: 'Social', icon: Users },
 ];
 
 export default function App() {
@@ -149,6 +158,23 @@ export default function App() {
   });
   const cloudHydratedUidRef = React.useRef(null);
   const checkedCloudUidRef = React.useRef(null);
+  const appliedTransferIdsRef = React.useRef(new Set());
+  const [friendships, setFriendships] = useState([]);
+  const [tradeProposals, setTradeProposals] = useState([]);
+  const [communityInitialTab, setCommunityInitialTab] = useState('feed');
+  const [communityPostDraft, setCommunityPostDraft] = useState(null);
+  const [communityFriendLookup, setCommunityFriendLookup] = useState(() => {
+    const m = window.location.hash.match(/^#friend=([A-Za-z0-9@._-]{3,80})$/);
+    return m ? decodeURIComponent(m[1]) : '';
+  });
+  const [tradeHistory, setTradeHistory] = useState(() => {
+    try {
+      const raw = localStorage.getItem('vellum_trade_history_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
   const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
@@ -157,7 +183,8 @@ export default function App() {
     const h = window.location.hash;
     return Boolean(
       parseInviteHash(h) ||
-      ['#scan', '#brew', '#collection', '#atlas', '#account'].includes(h)
+      h.startsWith('#friend=') ||
+      ['#scan', '#brew', '#collection', '#atlas', '#account', '#community'].includes(h)
     );
   }, []);
   const initialRoute = useMemo(() => {
@@ -165,6 +192,7 @@ export default function App() {
     if (initialSharedDeck) return 'decks';
     const h = window.location.hash;
     if (parseInviteHash(h)) return 'playtest';
+    if (h.startsWith('#friend=') || h === '#community') return 'community';
     if (h === '#scan') return 'scanner';
     if (h === '#brew') return 'smartbrew';
     if (h === '#collection') return 'collection';
@@ -370,6 +398,135 @@ export default function App() {
     if (data.currency === 'USD' || data.currency === 'EUR') setCurrency(data.currency);
     if (data.updatedAt) setLastSyncedAt(data.updatedAt);
   }, []);
+
+  // Lightweight inbox listeners for Community pending requests & trade proposals
+  useEffect(() => {
+    if (!firebaseUser?.uid) {
+      setFriendships([]);
+      setTradeProposals([]);
+      return;
+    }
+    let unsubF = () => {};
+    let unsubP = () => {};
+    let alive = true;
+    subscribeMyFriendships(firebaseUser.uid, (list) => {
+      if (alive) setFriendships(list);
+    })
+      .then((fn) => {
+        if (alive && typeof fn === 'function') unsubF = fn;
+        else if (typeof fn === 'function') fn();
+      })
+      .catch(() => {});
+    subscribeMyTradeProposals(firebaseUser.uid, (list) => {
+      if (alive) setTradeProposals(list);
+    })
+      .then((fn) => {
+        if (alive && typeof fn === 'function') unsubP = fn;
+        else if (typeof fn === 'function') fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unsubF();
+      unsubP();
+    };
+  }, [firebaseUser?.uid]);
+
+  // Persist trade history audit log
+  useEffect(() => {
+    try {
+      localStorage.setItem('vellum_trade_history_v1', JSON.stringify(tradeHistory.slice(0, 15)));
+    } catch {
+      // ignore
+    }
+  }, [tradeHistory]);
+
+  // Auto-apply completed two-phase trade transfers once per proposal (strictly inside own vault!)
+  useEffect(() => {
+    if (!firebaseUser?.uid || !tradeProposals.length) return;
+    const myUid = firebaseUser.uid;
+    const existingIds = new Set(tradeHistory.map((h) => h.proposalId));
+    for (const p of tradeProposals) {
+      if (p.status !== 'completed') continue;
+      const isSender = p.fromUid === myUid;
+      const appliedKey = isSender ? 'fromApplied' : 'toApplied';
+      if (p[appliedKey] || appliedTransferIdsRef.current.has(p.id) || existingIds.has(p.id)) continue;
+
+      appliedTransferIdsRef.current.add(p.id);
+      const routing = (isSender ? p.fromRouting : p.toRouting) || {
+        sendFrom: 'collection',
+        deckEmptyAction: 'missing',
+        receiveTo: 'collection',
+      };
+      const giveCards = isSender ? p.offerCards || [] : p.requestCards || [];
+      const receiveCards = isSender ? p.requestCards || [] : p.offerCards || [];
+      const snapshot = { collection, decks, binders, atlasPool, atlasDecks };
+      const res = applyTradeTransferToVault({
+        collection,
+        decks,
+        binders,
+        atlasPool,
+        atlasDecks,
+        giveCards,
+        receiveCards,
+        sendFrom: routing.sendFrom,
+        deckEmptyAction: routing.deckEmptyAction,
+        receiveTo: routing.receiveTo,
+        proposalId: p.id,
+      });
+      setCollection(res.collection);
+      setDecks(res.decks);
+      setBinders(res.binders);
+      setAtlasPool(res.atlasPool);
+      setAtlasDecks(res.atlasDecks);
+      setTradeHistory((prev) => [
+        {
+          proposalId: p.id,
+          counterparty: isSender ? p.toName : p.fromName,
+          gaveCount: giveCards.reduce((s, c) => s + (Number(c.q) || 1), 0),
+          receivedCount: receiveCards.reduce((s, c) => s + (Number(c.q) || 1), 0),
+          appliedAt: new Date().toISOString(),
+          snapshot,
+        },
+        ...prev,
+      ]);
+      updateTradeProposal(p.id, { [appliedKey]: true }).catch(() => {});
+      notify(
+        res.warnings?.length
+          ? `Trade synced! Note: ${res.warnings[0]}`
+          : `Trade completed — moved cards with ${isSender ? p.toName : p.fromName}!`
+      );
+      break; // apply one per tick cleanly
+    }
+  }, [firebaseUser?.uid, tradeProposals, tradeHistory, collection, decks, binders, atlasPool, atlasDecks, notify]);
+
+  const handleUndoTrade = useCallback(
+    (proposalId) => {
+      const entry = tradeHistory.find((h) => h.proposalId === proposalId);
+      if (!entry?.snapshot) return;
+      setCollection(entry.snapshot.collection);
+      setDecks(entry.snapshot.decks);
+      setBinders(entry.snapshot.binders);
+      setAtlasPool(entry.snapshot.atlasPool);
+      setAtlasDecks(entry.snapshot.atlasDecks);
+      setTradeHistory((prev) => prev.map((h) => (h.proposalId === proposalId ? { ...h, snapshot: null } : h)));
+      notify('Reverted vault changes from that trade.');
+    },
+    [tradeHistory, notify]
+  );
+
+  const communityBadgeCount = useMemo(() => {
+    if (!firebaseUser?.uid) return 0;
+    const reqs = friendships.filter((f) => f.status === 'pending' && f.toUid === firebaseUser.uid).length;
+    const props = tradeProposals.filter(
+      (p) =>
+        (p.status === 'pending' && p.toUid === firebaseUser.uid) ||
+        p.status === 'countered' ||
+        (p.status === 'accepted' &&
+          ((p.fromUid === firebaseUser.uid && !p.fromConfirmed) || (p.toUid === firebaseUser.uid && !p.toConfirmed)))
+    ).length;
+    return reqs + props;
+  }, [firebaseUser?.uid, friendships, tradeProposals]);
 
   // Check cloud vault status automatically once per signed-in UID (never silently overwrites!)
   useEffect(() => {
@@ -1951,6 +2108,8 @@ export default function App() {
                 ? atlasPool.length
                 : item.id === 'buylist'
                 ? totalMissingCount + wishlist.length
+                : item.id === 'community'
+                ? communityBadgeCount
                 : null;
             return (
               <button
@@ -2313,6 +2472,19 @@ export default function App() {
             onAddMissingToWishlist={handleAddMissingToWishlist}
             onInspectCard={setInspectingCard}
             onNotify={notify}
+            onShareDeckToCommunity={(deck) => {
+              setCommunityPostDraft({
+                kind: 'idea',
+                title: deck.name,
+                body: `Brewed with Smart Brew — ${deck.format} (${deck.cards.length} cards). Thoughts or cuts?`,
+                format: deck.format,
+                commander: deck.commander || null,
+                colors: deck.colors || [],
+                cards: deck.cards || [],
+              });
+              setCommunityInitialTab('feed');
+              setView('community');
+            }}
           />
         )}
 
@@ -2329,8 +2501,46 @@ export default function App() {
               }
               setView('overview');
             }}
+            onOpenCommunityTrades={() => {
+              setCommunityInitialTab('trades');
+              setView('community');
+            }}
             onInspectCard={setInspectingCard}
             onNotify={notify}
+          />
+        )}
+
+        {view === 'community' && (
+          <CommunityView
+            firebaseUser={firebaseUser}
+            firebaseConfigured={Boolean(firebaseConfig)}
+            onGoToAccount={() => {
+              setAccountInitialTab('signup');
+              setView('account');
+            }}
+            collection={collection}
+            binders={binders}
+            decks={decks}
+            atlasDecks={atlasDecks}
+            atlasPool={atlasPool}
+            wishlist={wishlist}
+            ownedMap={ownedMap}
+            friendships={friendships}
+            proposals={tradeProposals}
+            tradeHistory={tradeHistory}
+            getCard={getCard}
+            onSaveSharedDeck={handleSaveSharedDeck}
+            onPlaytestDeck={(deckObj) => {
+              setSharedDeck(deckObj);
+              setPlaytestDeckId(deckObj.id);
+              setView('playtest');
+            }}
+            onUndoTrade={handleUndoTrade}
+            onInspectCard={setInspectingCard}
+            onNotify={notify}
+            initialSubTab={communityInitialTab}
+            initialFriendLookup={communityFriendLookup}
+            initialPostDraft={communityPostDraft}
           />
         )}
 
@@ -2378,6 +2588,16 @@ export default function App() {
                 exportLabel: null,
               })
             }
+            onShareToCommunity={(deck) => {
+              setCommunityPostDraft({
+                kind: 'deck',
+                title: deck.name,
+                body: `Sharing my ${deck.format} deck — let me know what you'd tweak!`,
+                deckId: deck.id,
+              });
+              setCommunityInitialTab('feed');
+              setView('community');
+            }}
             onNotify={notify}
             createModalOpen={createDeckOpen}
             setCreateModalOpen={setCreateDeckOpen}

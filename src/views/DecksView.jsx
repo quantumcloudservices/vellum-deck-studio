@@ -185,6 +185,7 @@ export function DecksView({
   onOpenBuyListForDeck,
   onOpenImportDeck,
   onOpenImportExport,
+  onShareToCommunity,
   onNotify,
   createModalOpen,
   setCreateModalOpen,
@@ -768,6 +769,16 @@ const ANY_NUMBER_CARDS = new Set([
             <Share2 className="w-3.5 h-3.5" />
             Share Link
           </button>
+          {!isSharedView && onShareToCommunity && (
+            <button
+              type="button"
+              onClick={() => onShareToCommunity(activeDeck)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+              title="Post this deck to your Friends Community Feed"
+            >
+              Post to Feed
+            </button>
+          )}
           <button
             onClick={handleDownloadDeck}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
