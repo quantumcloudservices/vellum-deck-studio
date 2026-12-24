@@ -54,7 +54,7 @@ function PortfolioChart({ currentValue }) {
     }
     const base = PORTFOLIO_HISTORY[range] || PORTFOLIO_HISTORY['3M'];
     const lastBase = base[base.length - 1].value || 1;
-    const scale = currentValue > 0 ? currentValue / lastBase : 1;
+    const scale = currentValue > 0 ? currentValue / lastBase : 0;
     return base.map((p, i) => ({
       ...p,
       value: i === base.length - 1 ? currentValue : Math.round(p.value * scale * 100) / 100,
@@ -324,6 +324,20 @@ export function OverviewView({
     });
   }, [decks, getCard, ownedMap]);
 
+  const ownedBySet = useMemo(() => {
+    const map = {};
+    for (const entry of collection) {
+      const card = getCard(entry.name);
+      const code = String(card?.set || '').toUpperCase();
+      if (!code) continue;
+      if (!map[code]) map[code] = new Set();
+      map[code].add(entry.name);
+    }
+    const counts = {};
+    for (const [k, set] of Object.entries(map)) counts[k] = set.size;
+    return counts;
+  }, [collection, getCard]);
+
   const recentEntries = useMemo(() => {
     return [...collection]
       .sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''))
@@ -460,7 +474,8 @@ export function OverviewView({
             </div>
             <div className="space-y-2.5">
               {TRACKED_SETS.slice(0, 4).map((s) => {
-                const pct = Math.min(100, Math.round((s.baseOwned / s.total) * 100));
+                const ownedCount = ownedBySet[s.code.toUpperCase()] || 0;
+                const pct = Math.min(100, Math.round((ownedCount / s.total) * 100));
                 return (
                   <div key={s.code} className="space-y-1">
                     <div className="flex items-center justify-between text-[12px]">
@@ -471,7 +486,7 @@ export function OverviewView({
                         {s.name}
                       </span>
                       <span className="font-mono-num text-[11px] text-[var(--ink-muted)] shrink-0">
-                        {s.baseOwned}/{s.total}
+                        {ownedCount}/{s.total}
                       </span>
                     </div>
                     <div className="h-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden">

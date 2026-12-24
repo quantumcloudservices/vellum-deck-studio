@@ -11,11 +11,13 @@ import {
   Sparkles,
   Search,
   Minus,
+  Upload,
+  GripVertical,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
 import { ManaCost } from '../components/ManaSymbols.jsx';
-import { formatUSD } from '../services/scryfall.js';
+import { formatUSD, parseDecklistText } from '../services/scryfall.js';
 import {
   assignAtlasSlotCodes,
   ATLAS_CATEGORIES,
@@ -74,6 +76,9 @@ export function AtlasView({
   onTogglePoolCardInDeck,
   onUpdateCoreCardQty,
   onRemoveCoreCard,
+  onPromoteCoreToPool,
+  onDemotePoolToCore,
+  onImportAtlasDeckCards,
   onSetLoadedLocation,
   onReturnDeckToPool,
   onPlaytestAtlasDeck,
@@ -91,6 +96,10 @@ export function AtlasView({
   const [newDeckStyle, setNewDeckStyle] = useState(() => suggestAtlasDeckMark(atlasDecks).markStyle);
   const [pullChecked, setPullChecked] = useState({});
   const [hoverPreview, setHoverPreview] = useState(null);
+  const [dragZone, setDragZone] = useState(null); // 'core' | 'pool' | null
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importAddCollection, setImportAddCollection] = useState(true);
 
   const metrics = useMemo(
     () => computeAtlasMetrics(atlasPool, atlasDecks, getCard),
@@ -148,6 +157,46 @@ export function AtlasView({
   };
 
   const activeDeckPoolNames = new Set((activeDeck?.poolCards || []).map((c) => c.name));
+  const globalPoolNameSet = useMemo(() => new Set(atlasPool.map((p) => p.name.toLowerCase())), [atlasPool]);
+  const parsedImport = useMemo(() => {
+    if (!showImportModal || !importText.trim()) return { core: [], pool: [] };
+    const entries = parseDecklistText(importText);
+    const core = [];
+    const pool = [];
+    for (const e of entries) {
+      if (globalPoolNameSet.has(e.name.toLowerCase())) {
+        const canonical = atlasPool.find((p) => p.name.toLowerCase() === e.name.toLowerCase())?.name || e.name;
+        pool.push({ name: canonical, qty: e.qty || 1 });
+      } else {
+        core.push({ name: e.name, qty: e.qty || 1 });
+      }
+    }
+    return { core, pool };
+  }, [showImportModal, importText, globalPoolNameSet, atlasPool]);
+
+  const handleDropToPool = (e) => {
+    e.preventDefault();
+    setDragZone(null);
+    if (!activeDeck) return;
+    try {
+      const data = JSON.parse(e.dataTransfer.getData('text/plain') || '{}');
+      if (data.from === 'core' && data.name) onPromoteCoreToPool?.(activeDeck.id, data.name);
+    } catch {
+      // ignore invalid drag
+    }
+  };
+
+  const handleDropToCore = (e) => {
+    e.preventDefault();
+    setDragZone(null);
+    if (!activeDeck) return;
+    try {
+      const data = JSON.parse(e.dataTransfer.getData('text/plain') || '{}');
+      if (data.from === 'pool' && data.name) onDemotePoolToCore?.(activeDeck.id, data.name);
+    } catch {
+      // ignore invalid drag
+    }
+  };
   const sortedPullList = useMemo(() => {
     if (!activeDeck) return [];
     return [...(activeDeck.poolCards || [])].sort((a, b) =>
@@ -498,6 +547,18 @@ export function AtlasView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => {
+                      setImportText('');
+                      setShowImportModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+                    title="Paste decklist — auto-splits cards into Core vs Global Pool"
+                  >
+                    <Upload className="w-3 h-3" />
+                    Import List
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onReturnDeckToPool(activeDeck.id)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
                   >
@@ -524,12 +585,24 @@ export function AtlasView({
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                {/* SECTION 1: CORE CARDS (Dedicated to this deck) */}
-                <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
+                {/* SECTION 1: CORE CARDS (Dedicated to this deck — drag target from Global Pool) */}
+                <section
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragZone !== 'core') setDragZone('core');
+                  }}
+                  onDragLeave={() => setDragZone(null)}
+                  onDrop={handleDropToCore}
+                  className={`rounded-2xl border p-4 space-y-3 transition-colors ${
+                    dragZone === 'core'
+                      ? 'border-dashed border-[#d8a962] bg-[#d8a962]/10'
+                      : 'border-[var(--line)] bg-[var(--surface)]'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
                     <div>
                       <h3 className="text-[14px] font-semibold">Core Cards</h3>
-                      <p className="text-[11px] text-[var(--ink-muted)]">Dedicated solely to {activeDeck.name}</p>
+                      <p className="text-[11px] text-[var(--ink-muted)]">Dedicated to {activeDeck.name} · drag right to share in Global Pool</p>
                     </div>
                     <button
                       type="button"
@@ -542,7 +615,7 @@ export function AtlasView({
                   </div>
                   {(activeDeck.coreCards || []).length === 0 ? (
                     <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
-                      No core cards yet — add synergy pieces and deck-specific lands.
+                      No core cards yet — add cards, import a list, or drag here from Global Pool.
                     </div>
                   ) : (
                     <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
@@ -551,12 +624,18 @@ export function AtlasView({
                         return (
                           <div
                             key={c.name}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]/60"
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', JSON.stringify({ from: 'core', name: c.name }));
+                            }}
+                            onDragEnd={() => setDragZone(null)}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]/60 cursor-grab active:cursor-grabbing"
                             onMouseEnter={(e) => setHoverPreview({ card, name: c.name, x: e.clientX, y: e.clientY })}
                             onMouseMove={(e) => setHoverPreview((p) => (p ? { ...p, x: e.clientX, y: e.clientY } : null))}
                             onMouseLeave={() => setHoverPreview(null)}
                           >
-                            <div className="flex items-center gap-2 min-w-0 cursor-pointer" onClick={() => onInspectCard?.(c.name)}>
+                            <div className="flex items-center gap-1.5 min-w-0 cursor-pointer" onClick={() => onInspectCard?.(c.name)}>
+                              <GripVertical className="w-3 h-3 text-[var(--ink-muted)] shrink-0" />
                               <CardArtwork card={card} variant="thumb" className="w-6 h-8 rounded-[3px] shrink-0" />
                               <span className="text-[12.5px] font-medium truncate">{c.name}</span>
                             </div>
@@ -591,8 +670,20 @@ export function AtlasView({
                   )}
                 </section>
 
-                {/* SECTION 2: GLOBAL POOL CARDS (Pulled from Atlas binder) */}
-                <section className="rounded-2xl border border-[#d8a962]/40 bg-[var(--surface)] p-4 space-y-3">
+                {/* SECTION 2: GLOBAL POOL CARDS (Pulled from Atlas binder — drag target from Core Cards) */}
+                <section
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragZone !== 'pool') setDragZone('pool');
+                  }}
+                  onDragLeave={() => setDragZone(null)}
+                  onDrop={handleDropToPool}
+                  className={`rounded-2xl border p-4 space-y-3 transition-colors ${
+                    dragZone === 'pool'
+                      ? 'border-dashed border-[#74ba95] bg-[#74ba95]/10'
+                      : 'border-[#d8a962]/40 bg-[var(--surface)]'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
                     <div>
                       <h3 className="text-[14px] font-semibold inline-flex items-center gap-1.5">
@@ -631,7 +722,12 @@ export function AtlasView({
                         return (
                           <div
                             key={pc.name}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', JSON.stringify({ from: 'pool', name: pc.name }));
+                            }}
+                            onDragEnd={() => setDragZone(null)}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border cursor-grab active:cursor-grabbing ${
                               isPulled
                                 ? 'border-[var(--positive)]/40 bg-[var(--positive-soft)]/30'
                                 : 'border-[var(--line)] bg-[var(--bg)]/60'
@@ -896,6 +992,69 @@ export function AtlasView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Atlas Deck Import Modal (Auto-Splits Core vs Global Pool) */}
+      {showImportModal && activeDeck && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px]"
+          onClick={() => setShowImportModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-modal w-full max-w-lg rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] p-5 space-y-4"
+            style={{ boxShadow: 'var(--shadow-float)' }}
+          >
+            <div>
+              <h3 className="text-[17px] font-semibold">Import Decklist into {activeDeck.name}</h3>
+              <p className="text-[12px] text-[var(--ink-muted)] mt-0.5">
+                Cards already in your <strong>Global Pool</strong> auto-link as shared staples; everything else goes into <strong>Core Cards</strong>.
+              </p>
+            </div>
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              rows={8}
+              placeholder={'1 Sol Ring\n1 Rhystic Study\n1 Arcane Signet\n1 Counterspell'}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg)] border border-[var(--line-strong)] font-mono-num text-[12px]"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <span className="font-mono-num text-[var(--ink-secondary)]">
+                Detected: <strong className="text-[var(--ink)]">{parsedImport.core.length} Core</strong> ·{' '}
+                <strong className="text-[#d8a962]">{parsedImport.pool.length} from Global Pool</strong>
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={importAddCollection}
+                  onChange={(e) => setImportAddCollection(e.target.checked)}
+                  className="rounded accent-[#d8a962]"
+                />
+                Sync Core to Collection
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--line)]">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={parsedImport.core.length === 0 && parsedImport.pool.length === 0}
+                onClick={() => {
+                  onImportAtlasDeckCards?.(activeDeck.id, parsedImport, importAddCollection);
+                  setShowImportModal(false);
+                }}
+                className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer"
+              >
+                Import &amp; Auto-Split
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

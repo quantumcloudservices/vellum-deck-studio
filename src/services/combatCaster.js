@@ -341,12 +341,19 @@ async function fetchDecodedBuffer(text, sentiment, signal = null) {
 
   const job = (async () => {
     const base = getRelayBaseUrl();
-    const res = await fetch(`${base}/__caster/tts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, sentiment, engine: cfg.engine, voice, apiKey }),
-      signal,
-    });
+    const doFetch = () =>
+      fetch(`${base}/__caster/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, sentiment, engine: cfg.engine, voice, apiKey }),
+        signal,
+      });
+    let res = await doFetch();
+    // Handle Render free-tier cold start cleanly with one brief retry
+    if ((res.status === 503 || res.status === 502) && !signal?.aborted) {
+      await new Promise((r) => setTimeout(r, 2200));
+      res = await doFetch();
+    }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw new Error(errText || `TTS HTTP ${res.status}`);

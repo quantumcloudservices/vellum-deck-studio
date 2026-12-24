@@ -79,6 +79,20 @@ export function normalizeScryfallCard(card) {
 // In-memory cache of alternate printings per card name
 const PRINTS_CACHE = new Map();
 
+export async function fetchCardPrintBySet(setCode, collectorNumber) {
+  const s = String(setCode || '').trim().toLowerCase();
+  const cn = String(collectorNumber || '').trim();
+  if (!s || !cn || !/^[a-z0-9]{2,8}$/.test(s) || !/^[a-z0-9★\-]+$/i.test(cn)) return null;
+  try {
+    const res = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(s)}/${encodeURIComponent(cn)}`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    return normalizeScryfallCard(json);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchCardPrints(cardName) {
   const key = cardName.trim().toLowerCase();
   if (PRINTS_CACHE.has(key)) return PRINTS_CACHE.get(key);

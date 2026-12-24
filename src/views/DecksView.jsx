@@ -16,9 +16,11 @@ import {
   X,
   Upload,
   Printer,
+  Share2,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
+import { getSharedDeckUrl } from '../services/deckShare.js';
 import { ColorIdentityPips, ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
 import {
   downloadTextFile,
@@ -166,6 +168,9 @@ function CreateDeckModal({ open, onClose, onCreate }) {
 export function DecksView({
   decks,
   activeDeckId,
+  sharedDeck = null,
+  onSaveSharedDeck,
+  onExitSharedDeck,
   onSelectDeck,
   getCard,
   ownedMap,
@@ -191,7 +196,8 @@ export function DecksView({
   const [copied, setCopied] = useState(false);
   const [hoverPreview, setHoverPreview] = useState(null);
 
-  const activeDeck = decks.find((d) => d.id === activeDeckId) || null;
+  const activeDeck = sharedDeck || decks.find((d) => d.id === activeDeckId) || null;
+  const isSharedView = Boolean(sharedDeck);
 
   const deckAnalysis = useMemo(() => {
     if (!activeDeck) return null;
@@ -611,6 +617,39 @@ const ANY_NUMBER_CARDS = new Set([
 
   return (
     <div className="animate-view space-y-6 pb-12">
+      {/* Read-Only Shared Deck Banner (#deck= link) */}
+      {isSharedView && (
+        <div className="rounded-2xl border border-[#d8a962]/50 bg-[#d8a962]/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-[13px]">
+            <strong className="text-[var(--ink)]">Shared Read-Only Deck</strong>
+            <span className="text-[var(--ink-secondary)]"> — Save a copy to edit, track owned singles, or playtest it.</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSaveSharedDeck?.(activeDeck)}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
+            >
+              Save Copy to My Decks
+            </button>
+            <button
+              type="button"
+              onClick={() => onPlaytestDeck?.(activeDeck.id)}
+              className="px-3 py-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12px] font-medium cursor-pointer"
+            >
+              Playtest
+            </button>
+            <button
+              type="button"
+              onClick={() => onExitSharedDeck?.()}
+              className="px-3 py-1.5 rounded-full border border-[var(--line)] text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Back Breadcrumb */}
       <div className="flex items-center justify-between gap-4">
         <button
@@ -712,13 +751,31 @@ const ANY_NUMBER_CARDS = new Set([
             Proxies
           </button>
           <button
+            type="button"
+            onClick={async () => {
+              const url = getSharedDeckUrl(activeDeck);
+              if (!url) return;
+              try {
+                await navigator.clipboard.writeText(url);
+                onNotify?.(`Copied read-only share link for "${activeDeck.name}"`);
+              } catch {
+                window.prompt('Copy this shareable deck link:', url);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+            title="Copy read-only shareable deck link (#deck=...)"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            Share Link
+          </button>
+          <button
             onClick={handleDownloadDeck}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
-          {decks.length > 1 && (
+          {!isSharedView && (
             <button
               onClick={() => {
                 if (window.confirm(`Delete deck "${activeDeck.name}"?`)) {

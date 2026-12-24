@@ -25,6 +25,7 @@
 
 ## 3. Legal, Attribution & Optional Hosted Extras
 - [x] **WotC Fan Content Policy** & **Scryfall** attribution footer live in app
-- [x] **1-Click Online PvP Relay Blueprint** added ([render.yaml](./render.yaml) — deploy `relay-server.mjs` to Render free tier with `CORS_ORIGIN=https://quantumcloudservices.github.io`, then paste URL in Playtest Lobby → Relay Server)
+- [x] **1-Click Online PvP & Free Neural TTS Relay Live:** `https://vellum-pvp-relay.onrender.com` (wired via `VITE_PVP_RELAY_URL`)
+- [ ] *(Optional — keep relay warm during game nights)* Ping `https://vellum-pvp-relay.onrender.com/health` every **14 min** on free [UptimeRobot](https://uptimerobot.com) or [Cron-job.org](https://cron-job.org) to eliminate Render's 15-min free-tier sleep cold start.
 - [ ] *(Optional before high traffic)* **Firebase App Check (reCAPTCHA v3)** — protects Firestore Spark quota from automated abuse
 - [ ] **Combat Caster TTS note:** Local Python `edge-tts` `/__caster/tts` runs only in local Vite dev; public users use built-in Arena SFX + subtitles or their own OpenAI / ElevenLabs API key

@@ -183,6 +183,10 @@ export function buildVaultBackup(account, state) {
       state?.atlasLoadedState && typeof state.atlasLoadedState === 'object'
         ? state.atlasLoadedState
         : {},
+    printPrefs:
+      state?.printPrefs && typeof state.printPrefs === 'object'
+        ? state.printPrefs
+        : {},
     customCatalog:
       state?.customCatalog && typeof state.customCatalog === 'object'
         ? state.customCatalog
@@ -211,6 +215,10 @@ export function parseVaultBackup(jsonText) {
         atlasLoadedState:
           parsed.atlasLoadedState && typeof parsed.atlasLoadedState === 'object' && !Array.isArray(parsed.atlasLoadedState)
             ? parsed.atlasLoadedState
+            : {},
+        printPrefs:
+          parsed.printPrefs && typeof parsed.printPrefs === 'object' && !Array.isArray(parsed.printPrefs)
+            ? parsed.printPrefs
             : {},
         customCatalog:
           parsed.customCatalog && typeof parsed.customCatalog === 'object' && !Array.isArray(parsed.customCatalog)

@@ -17,6 +17,7 @@ import {
   Download,
   X,
   Compass,
+  MessageSquarePlus,
 } from 'lucide-react';
 import {
   CARD_CATALOG,
@@ -27,9 +28,11 @@ import {
 } from './data/seedData.js';
 import {
   downloadTextFile,
+  fetchCardPrintBySet,
   hydrateCardsFromScryfall,
   loadScryfallCache,
 } from './services/scryfall.js';
+import { decodeDeckPayload } from './services/deckShare.js';
 import { VellumMark } from './components/ManaSymbols.jsx';
 import { CardInspectorModal } from './components/CardInspectorModal.jsx';
 import { AddCardModal } from './components/AddCardModal.jsx';
@@ -63,7 +66,7 @@ import {
   suggestAtlasCategory,
   suggestAtlasDeckMark,
 } from './services/atlasEngine.js';
-import { parseInviteHash } from './services/pvpSession.js';
+import { getRelayBaseUrl, parseInviteHash } from './services/pvpSession.js';
 import {
   clearFirebaseConfig,
   completeGoogleRedirectFirebase,
@@ -139,8 +142,10 @@ export default function App() {
 
   const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
   const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
+  const initialSharedDeck = useMemo(() => decodeDeckPayload(window.location.hash), []);
   const initialRoute = useMemo(() => {
     if (initialShared) return 'tradelist';
+    if (initialSharedDeck) return 'decks';
     const h = window.location.hash;
     if (parseInviteHash(h)) return 'playtest';
     if (h === '#scan') return 'scanner';
@@ -152,7 +157,7 @@ export default function App() {
       return initial.lastView;
     }
     return 'overview';
-  }, [initialShared, initial]);
+  }, [initialShared, initialSharedDeck, initial]);
 
   const [view, setView] = useState(initialRoute);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
@@ -161,6 +166,8 @@ export default function App() {
     () => window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true
   );
   const [sharedTrade, setSharedTrade] = useState(initialShared);
+  const [sharedDeck, setSharedDeck] = useState(initialSharedDeck);
+  const [printPrefs, setPrintPrefs] = useState(initial?.printPrefs ?? {});
   const [darkMode, setDarkMode] = useState(initial?.darkMode ?? false);
   const [currency, setCurrency] = useState(initial?.currency ?? 'USD');
   const [binders, setBinders] = useState(initial?.binders ?? INITIAL_BINDERS);
@@ -205,6 +212,14 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Silently wake the online PvP + Neural TTS relay as soon as Playtest opens
+  useEffect(() => {
+    if (view !== 'playtest') return;
+    const base = getRelayBaseUrl();
+    if (!base) return;
+    fetch(`${base}/health`).catch(() => {});
+  }, [view]);
+
   // Apply light/dark theme class on root
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -240,13 +255,14 @@ export default function App() {
       atlasPool,
       atlasDecks,
       atlasLoadedState,
+      printPrefs,
       customCatalog,
       lastView: view,
     });
     if (res?.quotaExceeded) {
       notify('Local storage full — export a Vault Backup (.json) from Accounts to avoid losing changes!');
     }
-  }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, customCatalog, view]);
+  }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, printPrefs, customCatalog, view]);
 
   // Subscribe to Firebase Spark auth state + complete mobile redirect sign-in
   useEffect(() => {
@@ -290,6 +306,40 @@ export default function App() {
     if (data.atlasLoadedState && typeof data.atlasLoadedState === 'object') {
       setAtlasLoadedState(data.atlasLoadedState);
     }
+    if (data.printPrefs && typeof data.printPrefs === 'object') {
+      setPrintPrefs(data.printPrefs);
+      // Politely re-hydrate selected alt-art/showcase printings in small batches from Scryfall
+      const pairs = Object.entries(data.printPrefs).filter(
+        ([name, pref]) => name && pref?.set && pref?.collectorNumber
+      );
+      if (pairs.length > 0) {
+        (async () => {
+          const updates = [];
+          for (let i = 0; i < Math.min(pairs.length, 40); i += 4) {
+            const batch = pairs.slice(i, i + 4);
+            const res = await Promise.all(
+              batch.map(([, pref]) => fetchCardPrintBySet(pref.set, pref.collectorNumber))
+            );
+            for (const c of res) {
+              if (c?.name) updates.push(c);
+            }
+            if (i + 4 < pairs.length) await new Promise((r) => setTimeout(r, 120));
+          }
+          if (updates.length) {
+            setCustomCatalog((prev) => {
+              const next = { ...prev };
+              for (const c of updates) next[c.name] = c;
+              return next;
+            });
+            setScryfallCache((prev) => {
+              const next = { ...prev };
+              for (const c of updates) next[c.name] = c;
+              return next;
+            });
+          }
+        })();
+      }
+    }
     if (typeof data.darkMode === 'boolean') setDarkMode(data.darkMode);
     if (data.currency === 'USD' || data.currency === 'EUR') setCurrency(data.currency);
     if (data.updatedAt) setLastSyncedAt(data.updatedAt);
@@ -329,6 +379,7 @@ export default function App() {
           atlasPool,
           atlasDecks,
           atlasLoadedState,
+          printPrefs,
           profile: {
             displayName: firebaseUser.displayName,
             email: firebaseUser.email,
@@ -353,6 +404,7 @@ export default function App() {
     atlasPool,
     atlasDecks,
     atlasLoadedState,
+    printPrefs,
   ]);
 
   const handleToggleAutoSync = (enabled) => {
@@ -556,6 +608,7 @@ export default function App() {
         atlasPool,
         atlasDecks,
         atlasLoadedState,
+        printPrefs,
         profile: {
           displayName: firebaseUser.displayName,
           email: firebaseUser.email,
@@ -606,6 +659,7 @@ export default function App() {
       atlasPool,
       atlasDecks,
       atlasLoadedState,
+      printPrefs,
       customCatalog,
     });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -632,6 +686,7 @@ export default function App() {
       atlasPool: ap,
       atlasDecks: ad,
       atlasLoadedState: als,
+      printPrefs: pp,
       customCatalog: cat,
     } = res.data;
     if (bnd.length) setBinders(bnd);
@@ -641,6 +696,7 @@ export default function App() {
     setAtlasPool(ap || []);
     setAtlasDecks(ad || []);
     setAtlasLoadedState(als || {});
+    if (pp && typeof pp === 'object') setPrintPrefs(pp);
     setCustomCatalog((prev) => ({ ...prev, ...cat }));
     if (dks[0]?.id) setPlaytestDeckId(dks[0].id);
     notify(`Restored vault backup (${col.length} entries, ${dks.length} decks, ${(ad || []).length} Atlas decks)`);
@@ -854,6 +910,15 @@ export default function App() {
     if (!print?.name) return;
     setCustomCatalog((prev) => ({ ...prev, [print.name]: print }));
     setScryfallCache((prev) => ({ ...prev, [print.name]: print }));
+    if (print.set && print.collectorNumber) {
+      setPrintPrefs((prev) => ({
+        ...prev,
+        [print.name]: {
+          set: String(print.set).toLowerCase(),
+          collectorNumber: String(print.collectorNumber),
+        },
+      }));
+    }
   }, []);
 
   const cacheDiscoveredCards = useCallback((cards) => {
@@ -1412,6 +1477,94 @@ export default function App() {
     setView('playtest');
   }, []);
 
+  const handlePromoteCoreToPool = useCallback(
+    (atlasDeckId, cardName) => {
+      handleRemoveAtlasCoreCard(atlasDeckId, cardName);
+      handleAddToAtlasPool(cardName, 1);
+      setAtlasDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== atlasDeckId) return d;
+          if ((d.poolCards || []).some((c) => c.name === cardName)) return d;
+          return { ...d, poolCards: [...(d.poolCards || []), { name: cardName, qty: 1 }] };
+        })
+      );
+      notify(`Promoted "${cardName}" to Atlas Global Pool`);
+    },
+    [handleAddToAtlasPool, handleRemoveAtlasCoreCard, notify]
+  );
+
+  const handleDemotePoolToCore = useCallback(
+    (atlasDeckId, cardName) => {
+      setAtlasDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== atlasDeckId) return d;
+          const nextPool = (d.poolCards || []).filter((c) => c.name !== cardName);
+          const hasCore = (d.coreCards || []).some((c) => c.name === cardName);
+          const nextCore = hasCore
+            ? d.coreCards
+            : [...(d.coreCards || []), { name: cardName, qty: 1, board: 'main' }];
+          return { ...d, poolCards: nextPool, coreCards: nextCore };
+        })
+      );
+      notify(`Moved "${cardName}" into Core Cards (kept staple in Global Pool)`);
+    },
+    [notify]
+  );
+
+  const handleImportAtlasDeckCards = useCallback(
+    (atlasDeckId, parsed, syncCoreToCollection = true) => {
+      const { core = [], pool = [] } = parsed || {};
+      setAtlasDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== atlasDeckId) return d;
+          const nextCore = [...(d.coreCards || [])];
+          for (const item of core) {
+            const idx = nextCore.findIndex((c) => c.name.toLowerCase() === item.name.toLowerCase());
+            if (idx >= 0) nextCore[idx] = { ...nextCore[idx], qty: Math.max(nextCore[idx].qty || 1, item.qty || 1) };
+            else nextCore.push({ name: item.name, qty: item.qty || 1, board: 'main' });
+          }
+          const nextPool = [...(d.poolCards || [])];
+          for (const item of pool) {
+            if (!nextPool.some((c) => c.name.toLowerCase() === item.name.toLowerCase())) {
+              nextPool.push({ name: item.name, qty: item.qty || 1 });
+            }
+          }
+          return { ...d, coreCards: nextCore, poolCards: nextPool };
+        })
+      );
+      if (syncCoreToCollection && core.length) {
+        for (const item of core) {
+          handleAddCollectionEntry(item.name, { qty: item.qty || 1, binder: 'Staples', condition: 'NM', foil: false });
+        }
+      }
+      notify(`Imported ${core.length} Core · ${pool.length} linked from Global Pool`);
+    },
+    [handleAddCollectionEntry, notify]
+  );
+
+  const handleSaveSharedDeck = useCallback(
+    (deckObj) => {
+      if (!deckObj) return;
+      const copyId = `deck-${Date.now()}`;
+      setDecks((prev) => [
+        {
+          ...deckObj,
+          id: copyId,
+          isShared: false,
+          updatedAt: new Date().toISOString().slice(0, 10),
+        },
+        ...prev,
+      ]);
+      setSharedDeck(null);
+      if (window.location.hash.startsWith('#deck=')) {
+        history.replaceState(null, '', window.location.pathname);
+      }
+      setActiveDeckId(copyId);
+      notify(`Saved a copy of "${deckObj.name}" to your Decks`);
+    },
+    [notify]
+  );
+
   const handleMarkPurchased = useCallback(
     (boughtItems, allocOpts = {}) => {
       const target = allocOpts?.target || 'collection';
@@ -1616,10 +1769,12 @@ export default function App() {
       ? atlasDecks.find((d) => d.id === addModal.deckId)
       : decks.find((d) => d.id === addModal.deckId);
 
-  const playtestDecksList = useMemo(
-    () => (atlasPlaytestDeck ? [atlasPlaytestDeck, ...decks] : decks),
-    [atlasPlaytestDeck, decks]
-  );
+  const playtestDecksList = useMemo(() => {
+    const base = [...decks];
+    if (sharedDeck) base.unshift(sharedDeck);
+    if (atlasPlaytestDeck) base.unshift(atlasPlaytestDeck);
+    return base;
+  }, [atlasPlaytestDeck, sharedDeck, decks]);
 
   const hideAppChrome = view === 'playtest' && inCombatMode;
 
@@ -1813,6 +1968,16 @@ export default function App() {
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
+            <a
+              href={`https://github.com/quantumcloudservices/vellum-deck-studio/issues/new?title=${encodeURIComponent(`[Beta Feedback] ${view}`)}&body=${encodeURIComponent(`**Module:** ${view}\n**URL:** ${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}\n\n**What happened / suggestion:**\n`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-2 rounded-lg border border-[var(--line)] text-[var(--ink-muted)] hover:text-[#d8a962] hover:bg-[var(--surface-subtle)] transition-colors"
+              title="Send bug report or feature idea"
+              aria-label="Send feedback"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5" />
+            </a>
           </div>
         </div>
       </aside>
@@ -2052,6 +2217,14 @@ export default function App() {
           <DecksView
             decks={decks}
             activeDeckId={activeDeckId}
+            sharedDeck={sharedDeck}
+            onSaveSharedDeck={handleSaveSharedDeck}
+            onExitSharedDeck={() => {
+              setSharedDeck(null);
+              if (window.location.hash.startsWith('#deck=')) {
+                history.replaceState(null, '', window.location.pathname);
+              }
+            }}
             onSelectDeck={setActiveDeckId}
             getCard={getCard}
             ownedMap={ownedMap}
@@ -2106,6 +2279,9 @@ export default function App() {
             onTogglePoolCardInDeck={handleTogglePoolCardInAtlasDeck}
             onUpdateCoreCardQty={handleUpdateAtlasCoreQty}
             onRemoveCoreCard={handleRemoveAtlasCoreCard}
+            onPromoteCoreToPool={handlePromoteCoreToPool}
+            onDemotePoolToCore={handleDemotePoolToCore}
+            onImportAtlasDeckCards={handleImportAtlasDeckCards}
             onSetLoadedLocation={handleSetAtlasLoadedLocation}
             onReturnDeckToPool={handleReturnAtlasDeckToPool}
             onPlaytestAtlasDeck={handlePlaytestAtlasDeck}
