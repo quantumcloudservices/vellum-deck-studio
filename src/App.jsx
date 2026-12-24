@@ -35,7 +35,6 @@ import { CardInspectorModal } from './components/CardInspectorModal.jsx';
 import { AddCardModal } from './components/AddCardModal.jsx';
 import { ImportExportModal } from './components/ImportExportModal.jsx';
 import { CommandPalette } from './components/CommandPalette.jsx';
-import { AccountModal } from './components/AccountModal.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import {
   buildVaultBackup,
@@ -58,6 +57,7 @@ import { PlaytestView } from './views/PlaytestView.jsx';
 import { TradeListView, decodeTradePayload } from './views/TradeListView.jsx';
 import { BuyListView } from './views/BuyListView.jsx';
 import { AtlasView } from './views/AtlasView.jsx';
+import { AccountView } from './views/AccountView.jsx';
 import {
   buildPlayableAtlasDeck,
   suggestAtlasCategory,
@@ -66,16 +66,20 @@ import {
 import { parseInviteHash } from './services/pvpSession.js';
 import {
   clearFirebaseConfig,
+  completeGoogleRedirectFirebase,
   deleteCloudAccountAndVault,
   getFirebaseConfig,
   isFirebaseEnvConfigured,
   pullVaultFromFirestore,
   pushVaultToFirestore,
+  resendVerificationEmailFirebase,
   saveFirebaseConfig,
+  sendPasswordResetFirebase,
   signInWithEmailFirebase,
   signInWithGoogleFirebase,
   signOutFirebase,
   subscribeFirebaseAuth,
+  updateCloudProfileFirebase,
 } from './services/firebaseService.js';
 
 const STORAGE_KEY = 'sigil_mtg_state_v1';
@@ -110,10 +114,28 @@ export default function App() {
     () => accounts.find((a) => a.id === activeAccountId) || accounts[0],
     [accounts, activeAccountId]
   );
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [firebaseConfig, setFirebaseConfig] = useState(() => getFirebaseConfig());
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [firebaseBusy, setFirebaseBusy] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [autoCloudSync, setAutoCloudSync] = useState(() => {
+    try {
+      return localStorage.getItem('vellum_auto_sync') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [onboardingPrompt, setOnboardingPrompt] = useState(null); // { user }
+  const [showSignInBanner, setShowSignInBanner] = useState(() => {
+    try {
+      return sessionStorage.getItem('vellum_hide_signin_banner') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const cloudHydratedUidRef = React.useRef(null);
+  const checkedCloudUidRef = React.useRef(null);
 
   const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
   const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
@@ -125,7 +147,8 @@ export default function App() {
     if (h === '#brew') return 'smartbrew';
     if (h === '#collection') return 'collection';
     if (h === '#atlas') return 'atlas';
-    if (initial?.lastView && NAV_ITEMS.some((n) => n.id === initial.lastView)) {
+    if (h === '#account') return 'account';
+    if (initial?.lastView && (NAV_ITEMS.some((n) => n.id === initial.lastView) || initial.lastView === 'account')) {
       return initial.lastView;
     }
     return 'overview';
@@ -225,12 +248,20 @@ export default function App() {
     }
   }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, customCatalog, view]);
 
-  // Subscribe to Firebase Spark auth state whenever configured
+  // Subscribe to Firebase Spark auth state + complete mobile redirect sign-in
   useEffect(() => {
     let unsub = () => {};
     let alive = true;
+    completeGoogleRedirectFirebase().catch(() => {});
     subscribeFirebaseAuth((u) => {
-      if (alive) setFirebaseUser(u);
+      if (!alive) return;
+      setFirebaseUser(u);
+      if (!u) {
+        cloudHydratedUidRef.current = null;
+        checkedCloudUidRef.current = null;
+        setCloudSyncStatus('idle');
+        setOnboardingPrompt(null);
+      }
     })
       .then((fn) => {
         if (alive && typeof fn === 'function') unsub = fn;
@@ -244,6 +275,95 @@ export default function App() {
       unsub();
     };
   }, [firebaseConfig?.projectId]);
+
+  const applyCloudDataToState = useCallback((data) => {
+    if (!data) return;
+    if (Array.isArray(data.binders) && data.binders.length) setBinders(data.binders);
+    if (Array.isArray(data.collection)) setCollection(data.collection);
+    if (Array.isArray(data.decks)) {
+      setDecks(data.decks);
+      if (data.decks[0]?.id) setPlaytestDeckId(data.decks[0].id);
+    }
+    if (Array.isArray(data.wishlist)) setWishlist(data.wishlist);
+    if (Array.isArray(data.atlasPool)) setAtlasPool(data.atlasPool);
+    if (Array.isArray(data.atlasDecks)) setAtlasDecks(data.atlasDecks);
+    if (data.atlasLoadedState && typeof data.atlasLoadedState === 'object') {
+      setAtlasLoadedState(data.atlasLoadedState);
+    }
+    if (typeof data.darkMode === 'boolean') setDarkMode(data.darkMode);
+    if (data.currency === 'USD' || data.currency === 'EUR') setCurrency(data.currency);
+    if (data.updatedAt) setLastSyncedAt(data.updatedAt);
+  }, []);
+
+  // Check cloud vault status automatically once per signed-in UID (never silently overwrites!)
+  useEffect(() => {
+    if (!firebaseUser || checkedCloudUidRef.current === firebaseUser.uid) return;
+    checkedCloudUidRef.current = firebaseUser.uid;
+    pullVaultFromFirestore(firebaseUser.uid)
+      .then((data) => {
+        if (!data) {
+          setOnboardingPrompt({ user: firebaseUser });
+        } else {
+          setLastSyncedAt(data.updatedAt || null);
+          setCloudSyncStatus('synced');
+        }
+      })
+      .catch(() => {
+        setCloudSyncStatus('error');
+      });
+  }, [firebaseUser]);
+
+  // Debounced auto-sync to Firestore ONLY after cloud hydration/onboarding choice completed
+  useEffect(() => {
+    if (!firebaseUser || !autoCloudSync || cloudHydratedUidRef.current !== firebaseUser.uid) return;
+    const t = setTimeout(async () => {
+      setCloudSyncStatus('syncing');
+      try {
+        const ts = await pushVaultToFirestore(firebaseUser.uid, {
+          darkMode,
+          currency,
+          binders,
+          collection,
+          decks,
+          wishlist,
+          atlasPool,
+          atlasDecks,
+          atlasLoadedState,
+          profile: {
+            displayName: firebaseUser.displayName,
+            email: firebaseUser.email,
+          },
+        });
+        setLastSyncedAt(ts);
+        setCloudSyncStatus('synced');
+      } catch {
+        setCloudSyncStatus('error');
+      }
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [
+    firebaseUser,
+    autoCloudSync,
+    darkMode,
+    currency,
+    binders,
+    collection,
+    decks,
+    wishlist,
+    atlasPool,
+    atlasDecks,
+    atlasLoadedState,
+  ]);
+
+  const handleToggleAutoSync = (enabled) => {
+    setAutoCloudSync(enabled);
+    try {
+      localStorage.setItem('vellum_auto_sync', enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    notify(enabled ? 'Cloud auto-sync enabled' : 'Cloud auto-sync paused');
+  };
 
   const handleConfigureFirebase = (cfg) => {
     const clean = saveFirebaseConfig(cfg);
@@ -269,12 +389,17 @@ export default function App() {
       const user = await signInWithGoogleFirebase();
       if (!user) return; // redirect flow triggered
       const label = user.displayName || user.email || 'Planeswalker';
+      checkedCloudUidRef.current = user.uid;
       try {
         const existing = await pullVaultFromFirestore(user.uid);
         if (existing) {
-          notify(`Welcome back, ${label}! Cloud vault found (${existing.decks?.length || 0} decks) — click Pull Vault to load.`);
+          applyCloudDataToState(existing);
+          cloudHydratedUidRef.current = user.uid;
+          setCloudSyncStatus('synced');
+          notify(`Welcome back, ${label}! Synced your cloud vault (${existing.collection?.length || 0} entries, ${existing.decks?.length || 0} decks).`);
         } else {
-          notify(`Welcome, ${label}! Account created — click Push Vault in Accounts to save your decks to Google Cloud.`);
+          setOnboardingPrompt({ user });
+          notify(`Welcome, ${label}! Choose whether to start fresh or keep starter samples.`);
         }
       } catch {
         notify(`Signed in as ${label} via Google`);
@@ -284,21 +409,119 @@ export default function App() {
     }
   };
 
-  const handleEmailSignIn = async (email, password, createNew) => {
+  const handleEmailSignIn = async (email, password, createNew, displayName = '') => {
     setFirebaseBusy(true);
     try {
-      await signInWithEmailFirebase(email, password, createNew);
-      notify(createNew ? 'Created Firebase account' : 'Signed in via Firebase');
+      const user = await signInWithEmailFirebase(email, password, createNew, displayName);
+      if (!user) return;
+      checkedCloudUidRef.current = user.uid;
+      if (createNew) {
+        setOnboardingPrompt({ user });
+        notify(`Account created! Verification email sent to ${user.email}.`);
+      } else {
+        const existing = await pullVaultFromFirestore(user.uid);
+        if (existing) {
+          applyCloudDataToState(existing);
+          cloudHydratedUidRef.current = user.uid;
+          setCloudSyncStatus('synced');
+          notify(`Welcome back, ${user.displayName}! Cloud vault loaded.`);
+        } else {
+          setOnboardingPrompt({ user });
+          notify(`Signed in as ${user.displayName}`);
+        }
+      }
     } finally {
       setFirebaseBusy(false);
     }
+  };
+
+  const handlePasswordReset = async (email) => {
+    setFirebaseBusy(true);
+    try {
+      await sendPasswordResetFirebase(email);
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setFirebaseBusy(true);
+    try {
+      await resendVerificationEmailFirebase();
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleUpdateCloudProfile = async ({ displayName }) => {
+    setFirebaseBusy(true);
+    try {
+      const updated = await updateCloudProfileFirebase({ displayName });
+      setFirebaseUser(updated);
+      notify(`Updated display name to "${updated.displayName}"`);
+    } finally {
+      setFirebaseBusy(false);
+    }
+  };
+
+  const handleStartFreshVault = useCallback(
+    async (pushImmediately = false) => {
+      const emptyBinders = [
+        { id: `binder-main-${Date.now()}`, name: 'Main Case', description: 'Personal cards & binders', color: '#d8a962', tradable: false },
+      ];
+      setBinders(emptyBinders);
+      setCollection([]);
+      setDecks([]);
+      setWishlist([]);
+      setAtlasPool([]);
+      setAtlasDecks([]);
+      setAtlasLoadedState({});
+      setActiveDeckId(null);
+      setOnboardingPrompt(null);
+      if (firebaseUser) {
+        cloudHydratedUidRef.current = firebaseUser.uid;
+        if (pushImmediately) {
+          setCloudSyncStatus('syncing');
+          try {
+            const ts = await pushVaultToFirestore(firebaseUser.uid, {
+              darkMode,
+              currency,
+              binders: emptyBinders,
+              collection: [],
+              decks: [],
+              wishlist: [],
+              atlasPool: [],
+              atlasDecks: [],
+              atlasLoadedState: {},
+              profile: { displayName: firebaseUser.displayName, email: firebaseUser.email },
+            });
+            setLastSyncedAt(ts);
+            setCloudSyncStatus('synced');
+          } catch {
+            setCloudSyncStatus('error');
+          }
+        }
+      }
+      notify('Ready! Fresh empty vault created with Main Case binder.');
+    },
+    [firebaseUser, darkMode, currency, notify]
+  );
+
+  const handleKeepSamplesForNewUser = async () => {
+    setOnboardingPrompt(null);
+    if (!firebaseUser) return;
+    cloudHydratedUidRef.current = firebaseUser.uid;
+    await handlePushCloudVault();
   };
 
   const handleCloudSignOut = async () => {
     setFirebaseBusy(true);
     try {
       await signOutFirebase();
-      notify('Signed out of Firebase Cloud');
+      cloudHydratedUidRef.current = null;
+      checkedCloudUidRef.current = null;
+      setCloudSyncStatus('idle');
+      notify('Signed out of Vellum Cloud');
     } finally {
       setFirebaseBusy(false);
     }
@@ -308,7 +531,10 @@ export default function App() {
     setFirebaseBusy(true);
     try {
       await deleteCloudAccountAndVault();
+      cloudHydratedUidRef.current = null;
+      checkedCloudUidRef.current = null;
       setFirebaseUser(null);
+      setCloudSyncStatus('idle');
       notify('Deleted cloud account & Firestore vault (local vault kept intact).');
     } finally {
       setFirebaseBusy(false);
@@ -318,8 +544,9 @@ export default function App() {
   const handlePushCloudVault = async () => {
     if (!firebaseUser) return;
     setFirebaseBusy(true);
+    setCloudSyncStatus('syncing');
     try {
-      await pushVaultToFirestore(firebaseUser.uid, {
+      const ts = await pushVaultToFirestore(firebaseUser.uid, {
         darkMode,
         currency,
         binders,
@@ -329,11 +556,18 @@ export default function App() {
         atlasPool,
         atlasDecks,
         atlasLoadedState,
-        customCatalog,
+        profile: {
+          displayName: firebaseUser.displayName,
+          email: firebaseUser.email,
+        },
       });
-      notify(`Pushed vault to Firestore (${collection.length} entries, ${decks.length} decks)`);
+      cloudHydratedUidRef.current = firebaseUser.uid;
+      setLastSyncedAt(ts);
+      setCloudSyncStatus('synced');
+      notify(`Synced vault to cloud (${collection.length} entries, ${decks.length} decks)`);
     } catch (err) {
-      notify(err?.message || 'Cloud push failed — check firestore.rules & Spark quota.');
+      setCloudSyncStatus('error');
+      notify(err?.message || 'Cloud sync failed — check firestore.rules & Spark quota.');
     } finally {
       setFirebaseBusy(false);
     }
@@ -342,30 +576,21 @@ export default function App() {
   const handlePullCloudVault = async () => {
     if (!firebaseUser) return;
     setFirebaseBusy(true);
+    setCloudSyncStatus('syncing');
     try {
       const data = await pullVaultFromFirestore(firebaseUser.uid);
       if (!data) {
-        notify('No cloud vault saved yet — push your local vault first.');
+        setOnboardingPrompt({ user: firebaseUser });
+        setCloudSyncStatus('idle');
+        notify('No cloud vault saved yet — choose Start Fresh or Keep Starter Samples.');
         return;
       }
-      if (Array.isArray(data.binders) && data.binders.length) setBinders(data.binders);
-      if (Array.isArray(data.collection)) setCollection(data.collection);
-      if (Array.isArray(data.decks)) {
-        setDecks(data.decks);
-        if (data.decks[0]?.id) setPlaytestDeckId(data.decks[0].id);
-      }
-      if (Array.isArray(data.wishlist)) setWishlist(data.wishlist);
-      if (Array.isArray(data.atlasPool)) setAtlasPool(data.atlasPool);
-      if (Array.isArray(data.atlasDecks)) setAtlasDecks(data.atlasDecks);
-      if (data.atlasLoadedState && typeof data.atlasLoadedState === 'object') {
-        setAtlasLoadedState(data.atlasLoadedState);
-      }
-      if (data.customCatalog && typeof data.customCatalog === 'object') {
-        setCustomCatalog((prev) => ({ ...prev, ...data.customCatalog }));
-      }
-      notify(`Pulled vault from Firestore (${data.collection?.length || 0} entries, ${data.decks?.length || 0} decks)`);
-      setAccountModalOpen(false);
+      applyCloudDataToState(data);
+      cloudHydratedUidRef.current = firebaseUser.uid;
+      setCloudSyncStatus('synced');
+      notify(`Pulled cloud vault (${data.collection?.length || 0} entries, ${data.decks?.length || 0} decks)`);
     } catch (err) {
+      setCloudSyncStatus('error');
       notify(err?.message || 'Cloud pull failed.');
     } finally {
       setFirebaseBusy(false);
@@ -418,7 +643,6 @@ export default function App() {
     setAtlasLoadedState(als || {});
     setCustomCatalog((prev) => ({ ...prev, ...cat }));
     if (dks[0]?.id) setPlaytestDeckId(dks[0].id);
-    setAccountModalOpen(false);
     notify(`Restored vault backup (${col.length} entries, ${dks.length} decks, ${(ad || []).length} Atlas decks)`);
   };
 
@@ -1496,9 +1720,13 @@ export default function App() {
         {/* Bottom Utility Controls */}
         <div className="p-4 border-t border-[var(--line)] space-y-2.5">
           <button
-            onClick={() => setAccountModalOpen(true)}
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-[var(--line)] bg-[var(--surface-subtle)] hover:border-[var(--line-strong)] transition-colors cursor-pointer text-left"
-            title={firebaseUser ? `Signed in as ${firebaseUser.email}` : 'Switch account or sign in with Google'}
+            onClick={() => setView('account')}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors cursor-pointer text-left ${
+              view === 'account'
+                ? 'border-[var(--ink)] bg-[var(--accent-soft)]'
+                : 'border-[var(--line)] bg-[var(--surface-subtle)] hover:border-[var(--line-strong)]'
+            }`}
+            title={firebaseUser ? `Account & Sync (${firebaseUser.email})` : 'Sign in or create account'}
           >
             {firebaseUser?.photoURL ? (
               <img
@@ -1517,10 +1745,14 @@ export default function App() {
             )}
             <div className="min-w-0 flex-1 leading-tight">
               <div className="text-[12px] font-medium text-[var(--ink)] truncate">
-                {firebaseUser?.displayName || activeAccount?.name || 'Player'}
+                {firebaseUser?.displayName || 'Sign In / Account'}
               </div>
               <div className="font-mono-num text-[9.5px] text-[var(--ink-muted)] truncate">
-                {firebaseUser ? 'Google · Cloud Ready' : `Local · ${deviceId.slice(-4).toUpperCase()}`}
+                {firebaseUser
+                  ? cloudSyncStatus === 'syncing'
+                    ? 'Syncing…'
+                    : 'Cloud · Synced'
+                  : `Guest · ${deviceId.slice(-4).toUpperCase()}`}
               </div>
             </div>
           </button>
@@ -1608,7 +1840,7 @@ export default function App() {
             </button>
           )}
           <button
-            onClick={() => setAccountModalOpen(true)}
+            onClick={() => setView('account')}
             className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[11px] font-semibold mr-1 cursor-pointer shrink-0 overflow-hidden"
             style={{ backgroundColor: activeAccount?.avatarColor || '#6366f1' }}
             aria-label="Account profile"
@@ -1653,7 +1885,40 @@ export default function App() {
         }
       >
         {view === 'overview' && (
-          <OverviewView
+          <>
+            {!firebaseUser && firebaseConfig && showSignInBanner && (
+              <div className="mb-5 rounded-2xl border border-[#d8a962]/40 bg-[#d8a962]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-[13px] text-[var(--ink)]">
+                  <strong>Save your collection &amp; cases across devices:</strong>{' '}
+                  <span className="text-[var(--ink-secondary)]">Create a free Vellum account with Google or Email to sync your vault automatically.</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setView('account')}
+                    className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
+                  >
+                    Sign Up / Log In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSignInBanner(false);
+                      try {
+                        sessionStorage.setItem('vellum_hide_signin_banner', '1');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="p-1 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                    aria-label="Dismiss sign-in prompt"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+            <OverviewView
             collection={collection}
             decks={decks}
             getCard={getCard}
@@ -1669,6 +1934,45 @@ export default function App() {
               setView('decks');
               setCreateDeckOpen(true);
             }}
+          />
+          </>
+        )}
+
+        {view === 'account' && (
+          <AccountView
+            firebaseConfig={firebaseConfig}
+            firebaseEnvConfigured={isFirebaseEnvConfigured()}
+            firebaseUser={firebaseUser}
+            firebaseBusy={firebaseBusy}
+            cloudSyncStatus={cloudSyncStatus}
+            lastSyncedAt={lastSyncedAt}
+            autoCloudSync={autoCloudSync}
+            onToggleAutoSync={handleToggleAutoSync}
+            onConfigureFirebase={handleConfigureFirebase}
+            onDisconnectFirebase={handleDisconnectFirebase}
+            onGoogleSignIn={handleGoogleSignIn}
+            onEmailSignIn={handleEmailSignIn}
+            onPasswordReset={handlePasswordReset}
+            onResendVerification={handleResendVerification}
+            onUpdateCloudProfile={handleUpdateCloudProfile}
+            onCloudSignOut={handleCloudSignOut}
+            onDeleteCloudAccount={handleDeleteCloudAccount}
+            onPushCloud={handlePushCloudVault}
+            onPullCloud={handlePullCloudVault}
+            onStartFreshVault={() => handleStartFreshVault(true)}
+            accounts={accounts}
+            activeAccount={activeAccount}
+            deviceId={deviceId}
+            onSwitchAccount={handleSwitchAccount}
+            onCreateLocalAccount={handleCreateLocalAccount}
+            onRenameLocalAccount={handleRenameLocalAccount}
+            collectionCount={collection.length}
+            casesCount={binders.length}
+            decksCount={decks.length}
+            atlasPoolCount={atlasPool.length}
+            onExportVault={handleExportVaultBackup}
+            onRestoreVault={handleRestoreVaultBackup}
+            onNotify={notify}
           />
         )}
 
@@ -1953,32 +2257,56 @@ export default function App() {
         onCacheCards={cacheDiscoveredCards}
       />
 
-      {/* Accounts & Device Vault Modal */}
-      <AccountModal
-        open={accountModalOpen}
-        accounts={accounts}
-        activeAccount={activeAccount}
-        deviceId={deviceId}
-        firebaseConfig={firebaseConfig}
-        firebaseEnvConfigured={isFirebaseEnvConfigured()}
-        firebaseUser={firebaseUser}
-        firebaseBusy={firebaseBusy}
-        onConfigureFirebase={handleConfigureFirebase}
-        onDisconnectFirebase={handleDisconnectFirebase}
-        onGoogleSignIn={handleGoogleSignIn}
-        onEmailSignIn={handleEmailSignIn}
-        onCloudSignOut={handleCloudSignOut}
-        onDeleteCloudAccount={handleDeleteCloudAccount}
-        onPushCloud={handlePushCloudVault}
-        onPullCloud={handlePullCloudVault}
-        onClose={() => setAccountModalOpen(false)}
-        onSwitchAccount={handleSwitchAccount}
-        onCreateAccount={handleCreateLocalAccount}
-        onRenameAccount={handleRenameLocalAccount}
-        onExportVault={handleExportVaultBackup}
-        onRestoreVault={handleRestoreVaultBackup}
-        onNotify={notify}
-      />
+      {/* New Cloud Account Onboarding Choice (Start Fresh vs Keep Samples) */}
+      {onboardingPrompt && (
+        <div
+          className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Set up your new Vellum vault"
+        >
+          <div
+            className="animate-modal w-full max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] p-6 space-y-4"
+            style={{ boxShadow: 'var(--shadow-float)' }}
+          >
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#d8a962] mb-1">
+                Welcome to Vellum Deck Studio
+              </div>
+              <h2 className="text-[20px] font-semibold tracking-[-0.02em]">
+                Hi {onboardingPrompt.user?.displayName || 'Planeswalker'}!
+              </h2>
+              <p className="text-[13px] text-[var(--ink-secondary)] mt-1 leading-relaxed">
+                This is a brand-new cloud account. How would you like to initialize your vault?
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={firebaseBusy}
+                onClick={() => handleStartFreshVault(true)}
+                className="w-full p-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-left cursor-pointer hover:opacity-90 disabled:opacity-50"
+              >
+                <div className="text-[13.5px] font-semibold">Start Fresh (Empty Vault)</div>
+                <div className="text-[11.5px] opacity-80 mt-0.5">
+                  Clear starter demo cards and begin adding your own collection, cases, and decks.
+                </div>
+              </button>
+              <button
+                type="button"
+                disabled={firebaseBusy}
+                onClick={handleKeepSamplesForNewUser}
+                className="w-full p-3.5 rounded-xl border border-[var(--line-strong)] bg-[var(--bg)] text-left cursor-pointer hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+              >
+                <div className="text-[13.5px] font-semibold text-[var(--ink)]">Keep Starter Samples</div>
+                <div className="text-[11.5px] text-[var(--ink-muted)] mt-0.5">
+                  Save the sample decks &amp; cards to explore features first — edit or clear anytime.
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Command Palette */}
       <CommandPalette

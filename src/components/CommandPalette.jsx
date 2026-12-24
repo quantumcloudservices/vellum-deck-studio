@@ -12,6 +12,7 @@ import {
   Share2,
   ScanLine,
   Compass,
+  UserCheck,
 } from 'lucide-react';
 import { CardArtwork } from './CardArtwork.jsx';
 import { ManaCost } from './ManaSymbols.jsx';
@@ -68,6 +69,7 @@ export function CommandPalette({
     { id: 'playtest', label: 'Playtest Studio', desc: 'Commander arena, bot & PvP testing', icon: Play },
     { id: 'tradelist', label: 'Shareable Trade List', desc: 'Public link, calculator & pricing', icon: Share2 },
     { id: 'buylist', label: 'Buy List & Checkout', desc: 'Missing cards & direct vendor links', icon: ShoppingBag },
+    { id: 'account', label: 'Account & Cloud Sync', desc: 'Sign in, create account, profile & backups', icon: UserCheck },
   ].filter((v) => !q || v.label.toLowerCase().includes(q) || v.desc.toLowerCase().includes(q));
 
   const matchingDecks = decks.filter(

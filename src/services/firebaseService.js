@@ -76,13 +76,13 @@ export function isFirebaseConfigured() {
 function formatAuthError(err) {
   const code = err?.code || '';
   if (code === 'auth/operation-not-allowed') {
-    return 'Google Sign-In needs to be switched ON once in Firebase Console → Authentication → Sign-in method → Google → Enable.';
+    return 'This sign-in provider needs to be enabled in Firebase Console → Authentication → Sign-in method.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This hostname is not in Firebase Authorized Domains yet. Use localhost:5173 or add this domain in Firebase Console → Authentication → Settings.';
+    return 'This hostname is not in Firebase Authorized Domains yet. Add it in Firebase Console → Authentication → Settings.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Browser blocked the Google popup — retrying with redirect sign-in or allow popups for this site.';
+    return 'Browser blocked the Google popup — redirecting to sign in.';
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Google sign-in window was closed before completing.';
@@ -90,10 +90,38 @@ function formatAuthError(err) {
   if (code === 'auth/email-already-in-use') {
     return 'That email already has an account — switch to Sign In.';
   }
+  if (code === 'auth/weak-password') {
+    return 'Password is too weak — use at least 6 characters.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts — wait a moment and try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error — check your connection and try again.';
+  }
+  if (code === 'auth/requires-recent-login') {
+    return 'For security, please sign out and sign back in before completing this action.';
+  }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Invalid email or password.';
   }
   return err?.message || 'Firebase authentication failed.';
+}
+
+function mapFirebaseUser(user) {
+  if (!user) return null;
+  return {
+    uid: user.uid,
+    email: user.email || '',
+    displayName: user.displayName || user.email?.split('@')[0] || 'Planeswalker',
+    photoURL: user.photoURL || null,
+    emailVerified: Boolean(user.emailVerified),
+    providerIds: (user.providerData || []).map((p) => p.providerId),
+    creationTime: user.metadata?.creationTime || null,
+  };
 }
 
 async function getFirebaseClients() {
@@ -122,17 +150,20 @@ export async function subscribeFirebaseAuth(onUser) {
   const { auth } = await getFirebaseClients();
   const { onAuthStateChanged } = await import('firebase/auth');
   return onAuthStateChanged(auth, (user) => {
-    onUser(
-      user
-        ? {
-            uid: user.uid,
-            email: user.email || '',
-            displayName: user.displayName || user.email?.split('@')[0] || 'Planeswalker',
-            photoURL: user.photoURL || null,
-          }
-        : null
-    );
+    onUser(mapFirebaseUser(user));
   });
+}
+
+export async function completeGoogleRedirectFirebase() {
+  if (!isFirebaseConfigured()) return null;
+  try {
+    const { auth } = await getFirebaseClients();
+    const { getRedirectResult } = await import('firebase/auth');
+    const res = await getRedirectResult(auth);
+    return res?.user ? mapFirebaseUser(res.user) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function signInWithGoogleFirebase() {
@@ -142,7 +173,7 @@ export async function signInWithGoogleFirebase() {
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const cred = await signInWithPopup(auth, provider);
-    return cred.user;
+    return mapFirebaseUser(cred.user);
   } catch (err) {
     if (err?.code === 'auth/popup-blocked') {
       await signInWithRedirect(auth, provider);
@@ -152,17 +183,60 @@ export async function signInWithGoogleFirebase() {
   }
 }
 
-export async function signInWithEmailFirebase(email, password, createNew = false) {
+export async function signInWithEmailFirebase(email, password, createNew = false, displayName = '') {
   const { auth } = await getFirebaseClients();
-  const { signInWithEmailAndPassword, createUserWithEmailAndPassword } = await import('firebase/auth');
+  const {
+    signInWithEmailAndPassword,
+    createUserWithEmailAndPassword,
+    updateProfile,
+    sendEmailVerification,
+  } = await import('firebase/auth');
   try {
     const cred = createNew
       ? await createUserWithEmailAndPassword(auth, email, password)
       : await signInWithEmailAndPassword(auth, email, password);
-    return cred.user;
+    if (createNew && cred.user) {
+      const cleanName = String(displayName || '').trim();
+      if (cleanName) {
+        await updateProfile(cred.user, { displayName: cleanName });
+      }
+      sendEmailVerification(cred.user).catch(() => {});
+    }
+    return mapFirebaseUser(cred.user);
   } catch (err) {
     throw new Error(formatAuthError(err));
   }
+}
+
+export async function sendPasswordResetFirebase(email) {
+  const { auth } = await getFirebaseClients();
+  const { sendPasswordResetEmail } = await import('firebase/auth');
+  try {
+    await sendPasswordResetEmail(auth, String(email || '').trim());
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
+}
+
+export async function resendVerificationEmailFirebase() {
+  const { auth } = await getFirebaseClients();
+  if (!auth.currentUser) throw new Error('Sign in first to verify your email.');
+  const { sendEmailVerification } = await import('firebase/auth');
+  try {
+    await sendEmailVerification(auth.currentUser);
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
+}
+
+export async function updateCloudProfileFirebase({ displayName }) {
+  const { auth } = await getFirebaseClients();
+  if (!auth.currentUser) throw new Error('Not signed in.');
+  const cleanName = String(displayName || '').trim();
+  if (!cleanName) throw new Error('Display name cannot be empty.');
+  const { updateProfile } = await import('firebase/auth');
+  await updateProfile(auth.currentUser, { displayName: cleanName });
+  return mapFirebaseUser(auth.currentUser);
 }
 
 export async function signOutFirebase() {
@@ -176,14 +250,20 @@ export async function pushVaultToFirestore(uid, payload) {
   const { db } = await getFirebaseClients();
   const { doc, setDoc } = await import('firebase/firestore');
   const ref = doc(db, 'users', uid, 'vaults', 'default');
+  // Exclude bulky Scryfall catalog cache so docs stay tiny & well under Firestore's 1 MB limit.
+  // Artwork & metadata re-hydrate cleanly from Scryfall API + IndexedDB cache.
+  const { customCatalog: _omitCatalog, ...compact } = payload || {};
+  void _omitCatalog;
+  const updatedAt = new Date().toISOString();
   await setDoc(
     ref,
     {
-      ...payload,
-      updatedAt: new Date().toISOString(),
+      ...compact,
+      updatedAt,
     },
     { merge: true }
   );
+  return updatedAt;
 }
 
 export async function pullVaultFromFirestore(uid) {
