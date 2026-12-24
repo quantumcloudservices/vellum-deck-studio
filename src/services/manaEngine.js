@@ -66,6 +66,7 @@ export function parseManaCostDetailed(manaCost = '', extraGeneric = 0) {
   const tokens = parseManaCost(manaCost);
   const colored = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
   const hybrid = []; // array of color arrays, e.g. [['W','U']]
+  const phyrexian = []; // array of color keys payable with 2 life, e.g. ['G']
   let generic = Math.max(0, Number(extraGeneric) || 0);
   let xCount = 0;
 
@@ -81,9 +82,10 @@ export function parseManaCostDetailed(manaCost = '', extraGeneric = 0) {
     } else if (sym.includes('/')) {
       const parts = sym.split('/').filter(Boolean);
       if (parts.includes('P')) {
-        // Phyrexian mana: treat color as soft or pay with 1 colored
+        // Phyrexian mana: pay 1 colored mana OR 2 life
         const col = parts.find((p) => COLOR_KEYS.includes(p));
-        if (col) colored[col] += 1;
+        if (col) phyrexian.push(col);
+        else generic += 1;
       } else {
         const opts = parts.filter((p) => COLOR_KEYS.includes(p));
         if (opts.length) hybrid.push(opts);
@@ -96,9 +98,10 @@ export function parseManaCostDetailed(manaCost = '', extraGeneric = 0) {
   return {
     colored,
     hybrid,
+    phyrexian,
     generic,
     xCount,
-    total: coloredTotal + hybrid.length + generic,
+    total: coloredTotal + hybrid.length + phyrexian.length + generic,
   };
 }
 
@@ -203,6 +206,7 @@ export function evaluateManaPayment({
   treasureCount = 0,
   getCard,
   deckColors = [],
+  life = 40,
 }) {
   const req = parseManaCostDetailed(manaCost, extraGeneric);
 
@@ -239,6 +243,7 @@ export function evaluateManaPayment({
   const poolUsed = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
   const usedSourceUids = new Set();
   let treasuresUsed = 0;
+  let lifeCost = 0;
 
   const totalPool = COLOR_KEYS.reduce((s, k) => s + (poolLeft[k] || 0), 0);
   const totalSourceMana = sources.reduce((s, src) => s + src.amount, 0);
@@ -288,6 +293,17 @@ export function evaluateManaPayment({
     for (let i = 0; i < req.colored[col]; i++) {
       if (!consumeSpecific(col)) {
         missingPips.push(col);
+      }
+    }
+  }
+
+  // Phyrexian pips ({W/P}, {U/P}, {B/P}, {R/P}, {G/P}): spend colored mana first, else 2 life
+  for (const col of req.phyrexian || []) {
+    if (!consumeSpecific(col)) {
+      if (life - lifeCost >= 2) {
+        lifeCost += 2;
+      } else {
+        missingPips.push(`${col}/P`);
       }
     }
   }
@@ -392,6 +408,7 @@ export function evaluateManaPayment({
     totalAvailable,
     missingPips,
     genericShort: genericLeft,
+    lifeCost,
     shortfallLabel,
     plan: playable
       ? {
@@ -399,6 +416,7 @@ export function evaluateManaPayment({
           poolUsed,
           tapUids: [...usedSourceUids],
           treasuresUsed,
+          lifeCost,
         }
       : null,
   };

@@ -337,6 +337,10 @@ export function PlaytestView({
   // Commander Damage (21 lethal), Poison (10 lethal), Storm/Spells Cast This Turn, and Undo stack
   const [cmdrDamageTaken, setCmdrDamageTaken] = useState(0);
   const [poisonTaken, setPoisonTaken] = useState(0);
+  const [botPoison, setBotPoison] = useState(0);
+  const [impulseCastPool, setImpulseCastPool] = useState([]); // [{ uid, owner, item, card, freeCast, groupId, sourceName, maxGroup }]
+  const [usedImpulseGroups, setUsedImpulseGroups] = useState({}); // { [groupId]: count }
+  const [exileCastModal, setExileCastModal] = useState(null); // { sourceName, freeCast, cards: [{ uid, owner, item, card }], castUids: [] }
   const [spellsCastThisTurn, setSpellsCastThisTurn] = useState(0);
   const [undoStack, setUndoStack] = useState([]);
   const [mulligans, setMulligans] = useState(0);
@@ -763,6 +767,10 @@ export function PlaytestView({
     setTokens([]);
     setCmdrDamageTaken(0);
     setPoisonTaken(0);
+    setBotPoison(0);
+    setImpulseCastPool([]);
+    setUsedImpulseGroups({});
+    setExileCastModal(null);
     setSpellsCastThisTurn(0);
     setUndoStack([]);
     setPhase('main');
@@ -1021,6 +1029,7 @@ export function PlaytestView({
       treasureCount,
       getCard,
       deckColors,
+      life: player.life,
     });
   };
 
@@ -1030,6 +1039,7 @@ export function PlaytestView({
     const tapSet = new Set(plan.tapUids || []);
     setPlayer((prev) => ({
       ...prev,
+      life: plan.lifeCost > 0 ? Math.max(0, prev.life - plan.lifeCost) : prev.life,
       battlefield: prev.battlefield.map((c) => {
         // Lock lands/rocks that were auto-tapped OR manually tapped to pay for this spell
         if (tapSet.has(c.uid) || (c.tapped && c.tappedForColor)) {
@@ -1729,6 +1739,69 @@ export function PlaytestView({
         });
         bannerEntries.push({ source: placedItem.name, effect: trig.label, kind: 'etb' });
         logs.push(`✨ ${placedItem.name} (ETB): ${trig.label}`);
+      } else if (pass === 0 && trig.kind === 'exile_until_nonland_each') {
+        const takeUntilNonland = (lib) => {
+          const exiled = [];
+          let hit = null;
+          let i = 0;
+          while (i < lib.length) {
+            const c = lib[i];
+            const cd = getCard(c.name);
+            exiled.push(c);
+            i += 1;
+            const tl = (cd?.typeLine || '').toLowerCase();
+            if (!tl.includes('land') && cd?.superType !== 'Land') {
+              hit = { item: c, card: cd };
+              break;
+            }
+          }
+          return { exiled, remaining: lib.slice(i), hit };
+        };
+        const pRes = takeUntilNonland(player.library);
+        const bRes = mode === 'bot' ? takeUntilNonland(bot.library) : { exiled: [], remaining: [], hit: null };
+        if (pRes.exiled.length) {
+          setPlayer((p) => ({ ...p, library: pRes.remaining, exile: [...pRes.exiled, ...p.exile] }));
+        }
+        if (mode === 'bot' && bRes.exiled.length) {
+          setBot((bs) => ({ ...bs, library: bRes.remaining, exile: [...bRes.exiled, ...bs.exile] }));
+        }
+        const hits = [
+          pRes.hit ? { uid: pRes.hit.item.uid, owner: 'player', item: pRes.hit.item, card: pRes.hit.card } : null,
+          bRes.hit ? { uid: bRes.hit.item.uid, owner: 'bot', item: bRes.hit.item, card: bRes.hit.card } : null,
+        ].filter(Boolean);
+        if (hits.length) {
+          setExileCastModal({ sourceName: placedItem.name, freeCast: Boolean(trig.freeCast !== false), cards: hits, castUids: [] });
+        }
+        const eff = `Exiled until nonland: ${hits.map((h) => h.item.name).join(', ') || 'none'}${trig.freeCast !== false ? ' (cast free!)' : ''}`;
+        bannerEntries.push({ source: placedItem.name, effect: eff, kind: 'etb' });
+        logs.push(`✨ ${placedItem.name} (ETB): ${eff}`);
+      } else if (pass === 0 && trig.kind === 'each_mill') {
+        const amt = trig.amount || 1;
+        const pMilled = player.library.slice(0, amt);
+        const bMilled = mode === 'bot' ? bot.library.slice(0, amt) : [];
+        if (pMilled.length) setPlayer((p) => ({ ...p, library: p.library.slice(amt), graveyard: [...pMilled, ...p.graveyard] }));
+        if (mode === 'bot' && bMilled.length) setBot((bs) => ({ ...bs, library: bs.library.slice(amt), graveyard: [...bMilled, ...bs.graveyard] }));
+        const allMilled = [
+          ...pMilled.map((it) => ({ owner: 'player', item: it, card: getCard(it.name) })),
+          ...bMilled.map((it) => ({ owner: 'bot', item: it, card: getCard(it.name) })),
+        ];
+        const landMilled = allMilled.some((x) => (x.card?.typeLine || '').toLowerCase().includes('land') || x.card?.superType === 'Land');
+        if (trig.treasureIfLand && landMilled) {
+          pendingEtbToken = { sourceName: placedItem.name, reason: 'Land card milled', token: { name: 'Treasure', stats: 'Artifact', count: tokMult, color: '#d8a962' }, isCopy: false, doublerNote: tokMult > 1 ? `×${tokMult}` : '' };
+        }
+        if (trig.castOneUntilEnd) {
+          const nonlands = allMilled.filter((x) => !(x.card?.typeLine || '').toLowerCase().includes('land') && x.card?.superType !== 'Land');
+          if (nonlands.length) {
+            const gid = `imp-${Date.now()}`;
+            setImpulseCastPool((prev) => [
+              ...prev,
+              ...nonlands.map((x) => ({ uid: x.item.uid, owner: x.owner, item: x.item, card: x.card, freeCast: false, groupId: gid, maxGroup: 1, sourceName: placedItem.name })),
+            ]);
+          }
+        }
+        const namesStr = allMilled.map((x) => x.item.name).join(', ') || 'nothing';
+        bannerEntries.push({ source: placedItem.name, effect: `Each player milled: ${namesStr}${landMilled && trig.treasureIfLand ? ' (+Treasure!)' : ''}`, kind: 'etb' });
+        logs.push(`✨ ${placedItem.name} (ETB): Each player milled ${namesStr}`);
       } else if (pass === 0 && trig.kind === 'monarch') {
         setMonarchOwner('player');
         bannerEntries.push({ source: placedItem.name, effect: 'You become the Monarch', kind: 'etb' });
@@ -2224,6 +2297,8 @@ export function PlaytestView({
   };
 
   const runEndStepAltCostCleanup = () => {
+    setImpulseCastPool([]);
+    setUsedImpulseGroups({});
     const dashedItems = player.battlefield.filter((c) => c.dashed);
     const blitzedItems = player.battlefield.filter((c) => c.blitzed);
     if (!dashedItems.length && !blitzedItems.length) return;
@@ -2486,17 +2561,91 @@ export function PlaytestView({
         const eff = `Added ${gain} mana (${targetColor}) for total attacker power`;
         firedTriggers.push({ source: sourceItem.name, effect: eff, kind: 'attack' });
         atkTriggerLogs.push(`⚡ ${sourceItem.name} (attack trigger): ${eff}`);
-      } else if (trig.kind === 'exile_top_each') {
-        const pTop = player.library[0];
-        const bTop = mode === 'bot' ? bot.library[0] : null;
-        if (pTop) {
-          setPlayer((p) => ({ ...p, library: p.library.slice(1), exile: [pTop, ...p.exile] }));
+      } else if (trig.kind === 'exile_top_each' || trig.kind === 'exile_until_nonland_each') {
+        const takeOne = (lib) => {
+          const t = lib[0];
+          if (!t) return { exiled: [], remaining: lib, hit: null };
+          return { exiled: [t], remaining: lib.slice(1), hit: { item: t, card: getCard(t.name) } };
+        };
+        const takeUntilNonland = (lib) => {
+          const exiled = [];
+          let hit = null;
+          let i = 0;
+          while (i < lib.length) {
+            const c = lib[i];
+            const cd = getCard(c.name);
+            exiled.push(c);
+            i += 1;
+            const tl = (cd?.typeLine || '').toLowerCase();
+            if (!tl.includes('land') && cd?.superType !== 'Land') {
+              hit = { item: c, card: cd };
+              break;
+            }
+          }
+          return { exiled, remaining: lib.slice(i), hit };
+        };
+        const fn = trig.kind === 'exile_until_nonland_each' ? takeUntilNonland : takeOne;
+        const pRes = fn(player.library);
+        const bRes = mode === 'bot' ? fn(bot.library) : { exiled: [], remaining: [], hit: null };
+        if (pRes.exiled.length) setPlayer((p) => ({ ...p, library: pRes.remaining, exile: [...pRes.exiled, ...p.exile] }));
+        if (mode === 'bot' && bRes.exiled.length) setBot((bs) => ({ ...bs, library: bRes.remaining, exile: [...bRes.exiled, ...bs.exile] }));
+        const hits = [
+          pRes.hit ? { uid: pRes.hit.item.uid, owner: 'player', item: pRes.hit.item, card: pRes.hit.card } : null,
+          bRes.hit ? { uid: bRes.hit.item.uid, owner: 'bot', item: bRes.hit.item, card: bRes.hit.card } : null,
+        ].filter(Boolean);
+        const nonlandHits = hits.filter((h) => !(h.card?.typeLine || '').toLowerCase().includes('land') && h.card?.superType !== 'Land');
+        if (nonlandHits.length) {
+          setExileCastModal({ sourceName: sourceItem.name, freeCast: true, cards: nonlandHits, castUids: [] });
         }
-        if (bTop && mode === 'bot') {
-          setBot((bs) => ({ ...bs, library: bs.library.slice(1), exile: [bTop, ...bs.exile] }));
+        const exiledNames = hits.map((h) => h.item.name).join(', ') || 'nothing';
+        const eff = `Exiled: ${exiledNames} (cast free!)`;
+        firedTriggers.push({ source: sourceItem.name, effect: eff, kind: 'attack' });
+        atkTriggerLogs.push(`⚡ ${sourceItem.name} (attack trigger): ${eff}`);
+      } else if (trig.kind === 'each_mill') {
+        const amt = trig.amount || 1;
+        const pMilled = player.library.slice(0, amt);
+        const bMilled = mode === 'bot' ? bot.library.slice(0, amt) : [];
+        if (pMilled.length) setPlayer((p) => ({ ...p, library: p.library.slice(amt), graveyard: [...pMilled, ...p.graveyard] }));
+        if (mode === 'bot' && bMilled.length) setBot((bs) => ({ ...bs, library: bs.library.slice(amt), graveyard: [...bMilled, ...bs.graveyard] }));
+        const allMilled = [
+          ...pMilled.map((it) => ({ owner: 'player', item: it, card: getCard(it.name) })),
+          ...bMilled.map((it) => ({ owner: 'bot', item: it, card: getCard(it.name) })),
+        ];
+        const landMilled = allMilled.some((x) => (x.card?.typeLine || '').toLowerCase().includes('land') || x.card?.superType === 'Land');
+        if (trig.treasureIfLand && landMilled) {
+          if (!pendingAtkToken) {
+            pendingAtkToken = {
+              sourceName: sourceItem.name,
+              reason: 'Mug — land card milled!',
+              token: { name: 'Treasure', stats: 'Artifact', count: tokMult, color: '#d8a962' },
+              isCopy: false,
+              doublerNote: tokMult > 1 ? `×${tokMult}` : '',
+            };
+          } else if (pendingAtkToken.token?.name === 'Treasure') {
+            pendingAtkToken.token.count += tokMult;
+          }
         }
-        const exiledNames = [pTop?.name, bTop?.name].filter(Boolean).join(', ') || 'nothing';
-        const eff = `Exiled top card(s): ${exiledNames} (cast free from Exile!)`;
+        if (trig.castOneUntilEnd || trig.castAnyUntilEnd) {
+          const nonlands = allMilled.filter((x) => !(x.card?.typeLine || '').toLowerCase().includes('land') && x.card?.superType !== 'Land');
+          if (nonlands.length) {
+            const gid = `imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+            setImpulseCastPool((prev) => [
+              ...prev,
+              ...nonlands.map((x) => ({
+                uid: x.item.uid,
+                owner: x.owner,
+                item: x.item,
+                card: x.card,
+                freeCast: false,
+                groupId: gid,
+                maxGroup: trig.castAnyUntilEnd ? 99 : 1,
+                sourceName: sourceItem.name,
+              })),
+            ]);
+          }
+        }
+        const namesStr = allMilled.map((x) => x.item.name).join(', ') || 'nothing';
+        const eff = `Each player milled ${namesStr}${landMilled && trig.treasureIfLand ? ' · +Treasure!' : ''}${trig.castOneUntilEnd ? ' · cast 1 until EOT' : ''}`;
         firedTriggers.push({ source: sourceItem.name, effect: eff, kind: 'attack' });
         atkTriggerLogs.push(`⚡ ${sourceItem.name} (attack trigger): ${eff}`);
       } else if (trig.kind === 'double_strike') {
@@ -2854,8 +3003,12 @@ export function PlaytestView({
     }
 
     const dmgDone = Math.max(0, bot.life - res.nextDefenderLife);
+    if (res.poisonToDefender > 0) {
+      setBotPoison((n) => n + res.poisonToDefender);
+      appendLog(`☠ Opponent takes ${res.poisonToDefender} poison counter${res.poisonToDefender > 1 ? 's' : ''}!`);
+    }
     if (dmgDone > 0) castVoice('damage', { amount: dmgDone, target: 'the bot' }, { interrupt: false });
-    if (res.nextDefenderLife <= 0) {
+    if (res.nextDefenderLife <= 0 || botPoison + (res.poisonToDefender || 0) >= 10) {
       castVoice('victory', { winner: 'You' });
       savePlaytestStat(deck?.id, (s) => ({ ...s, games: s.games + 1, wins: s.wins + 1 }));
     }
@@ -2978,6 +3131,10 @@ export function PlaytestView({
     });
 
     const dmgTaken = protectedPlayer ? 0 : Math.max(0, player.life - res.nextDefenderLife);
+    if (!protectedPlayer && res.poisonToDefender > 0) {
+      setPoisonTaken((n) => n + res.poisonToDefender);
+      appendLog(`☠ You take ${res.poisonToDefender} poison counter${res.poisonToDefender > 1 ? 's' : ''}!`);
+    }
     if (dmgTaken > 0) castVoice('damage', { amount: dmgTaken, target: 'you' }, { interrupt: false });
     if (!protectedPlayer && res.nextDefenderLife <= 0) {
       castVoice('defeat', { turn });
@@ -3323,7 +3480,13 @@ export function PlaytestView({
   );
 
   const gameOver =
-    mode === 'bot' ? (bot.life <= 0 ? 'win' : player.life <= 0 ? 'lose' : null) : null;
+    mode === 'bot'
+      ? bot.life <= 0 || botPoison >= 10
+        ? 'win'
+        : player.life <= 0 || poisonTaken >= 10
+        ? 'lose'
+        : null
+      : null;
 
   const peekConfig = useMemo(() => {
     if (!peekZone) return null;
@@ -5185,10 +5348,21 @@ export function PlaytestView({
                     ? 'border-[var(--warning)]/60 bg-[var(--warning-soft)] text-[var(--warning)]'
                     : 'border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
-                title="Poison counters (10 is lethal). Click +1, right-click -1."
+                title="Your Poison counters (10 is lethal). Click +1, right-click -1."
               >
                 P {poisonTaken}/10
               </button>
+              {mode === 'bot' && botPoison > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBotPoison((n) => n + 1)}
+                  onContextMenu={(e) => { e.preventDefault(); setBotPoison((n) => Math.max(0, n - 1)); }}
+                  className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[#74ba95]/60 bg-[#74ba95]/15 text-[#74ba95] font-mono-num text-[10px] cursor-pointer"
+                  title="Opponent Poison counters (10 is lethal). Click +1, right-click -1."
+                >
+                  Opp P {botPoison}/10
+                </button>
+              )}
               {spellsCastThisTurn > 0 && (
                 <span
                   className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--line-strong)] font-mono-num text-[10px] text-[var(--ink)]"
@@ -5806,6 +5980,77 @@ export function PlaytestView({
             </div>
           </section>
 
+          {/* === CASTABLE FROM EXILE / MILLED (UNTIL END OF TURN) === */}
+          {impulseCastPool.length > 0 && (
+            <div className="shrink-0 px-3 sm:px-5 py-1.5 border-t border-[#d8a962]/35 bg-[#d8a962]/10 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <span className="font-mono-num text-[9.5px] uppercase tracking-[0.08em] text-[#d8a962] font-semibold shrink-0">
+                Until EOT:
+              </span>
+              {impulseCastPool.map((entry) => {
+                const usedCnt = usedImpulseGroups[entry.groupId] || 0;
+                const lockedOut = usedCnt >= (entry.maxGroup || 1);
+                const costCheck = entry.freeCast
+                  ? { playable: true }
+                  : evaluateManaPayment({
+                      manaCost: entry.card?.manaCost || '',
+                      manaPool,
+                      battlefield: player.battlefield,
+                      treasureCount,
+                      getCard,
+                      deckColors,
+                      life: player.life,
+                    });
+                const canCast = !lockedOut && (!strictRules || costCheck.playable);
+                return (
+                  <button
+                    key={entry.uid}
+                    type="button"
+                    disabled={!canCast}
+                    onClick={() => {
+                      if (!entry.freeCast && strictRules && !costCheck.playable) {
+                        setRuleAlert(costCheck.shortfallLabel || 'Not enough mana');
+                        return;
+                      }
+                      if (!entry.freeCast && costCheck.plan) applyPaymentPlan(costCheck.plan);
+                      const isPerm = !['Instant', 'Sorcery'].includes(entry.card?.superType);
+                      const removeFromZone = (s) => ({
+                        ...s,
+                        graveyard: s.graveyard.filter((c) => c.uid !== entry.uid),
+                        exile: s.exile.filter((c) => c.uid !== entry.uid),
+                      });
+                      if (entry.owner === 'player') setPlayer(removeFromZone);
+                      else setBot(removeFromZone);
+                      if (isPerm) {
+                        const placed = { ...entry.item, uid: `stolen-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, tapped: false, summoningSick: true, owner: entry.owner };
+                        setPlayer((p) => ({ ...p, battlefield: [...p.battlefield, placed] }));
+                        executePermanentEtbTriggers(placed, entry.card);
+                      } else {
+                        const dest = entry.owner === 'player' ? setPlayer : setBot;
+                        dest((s) => ({ ...s, graveyard: [entry.item, ...s.graveyard] }));
+                      }
+                      setSpellsCastThisTurn((n) => n + 1);
+                      setUsedImpulseGroups((g) => ({ ...g, [entry.groupId]: (g[entry.groupId] || 0) + 1 }));
+                      setImpulseCastPool((prev) => prev.filter((x) => x.uid !== entry.uid && (x.groupId !== entry.groupId || usedCnt + 1 < (x.maxGroup || 1))));
+                      appendLog(`Cast ${entry.item.name} from ${entry.owner === 'bot' ? "opponent's" : 'your'} milled cards (${entry.sourceName})`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--surface)] border border-[#d8a962]/55 text-[11px] font-medium text-[var(--ink)] hover:border-[#d8a962] disabled:opacity-40 cursor-pointer shrink-0"
+                    title={`From ${entry.sourceName} (${entry.owner})`}
+                  >
+                    <span>{entry.item.name}</span>
+                    <span className="font-mono-num text-[9.5px] text-[#d8a962]">{entry.freeCast ? 'FREE' : entry.card?.manaCost || '0'}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setImpulseCastPool([])}
+                className="ml-auto text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)] shrink-0 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
           {/* === PLAYER HAND DOCK === */}
           <footer className="shrink-0 px-3 sm:px-5 pt-2 pb-2 border-t border-[var(--line)] bg-[var(--surface)] md:backdrop-blur-md flex items-center gap-2 sm:gap-2.5">
             <div className="hidden sm:flex flex-col items-end pr-2.5 border-r border-[var(--line)] shrink-0">
@@ -6371,6 +6616,41 @@ export function PlaytestView({
                             handleDraw({ fromEffect: true, source: it.name });
                             appendLog(`Sacrificed ${it.name}: drew a card`);
                             setLastLocalAction(`Sacrificed ${it.name}`);
+                            setActiveMechanicCard(null);
+                            return;
+                          }
+                          if (act.kind === 'transform') {
+                            if (strictRules && act.sorceryOnly && turnStage !== 'main1' && turnStage !== 'main2') {
+                              setRuleAlert(`${it.name}: Transform can only be activated at sorcery speed (Main Phase).`);
+                              return;
+                            }
+                            const check = evaluateManaPayment({
+                              manaCost: act.cost,
+                              manaPool,
+                              battlefield: player.battlefield,
+                              treasureCount,
+                              getCard,
+                              deckColors,
+                              life: player.life,
+                            });
+                            if (strictRules && !check.playable) {
+                              setRuleAlert(`${it.name}: ${check.shortfallLabel || `Need ${act.cost} to transform`}`);
+                              return;
+                            }
+                            if (check.plan) applyPaymentPlan(check.plan);
+                            const nextFlipped = !it.flipped;
+                            const baseC = getCard(it.name);
+                            const newFaceName = nextFlipped ? baseC?.backFace?.name || it.name.split(' // ')[1] || it.name : it.name.split(' // ')[0] || it.name;
+                            setPlayer((p) => ({
+                              ...p,
+                              battlefield: p.battlefield.map((c) =>
+                                c.uid === it.uid ? { ...c, flipped: nextFlipped } : c
+                              ),
+                            }));
+                            const lifeNote = check.lifeCost > 0 ? ` (paid ${check.lifeCost} life for Phyrexian mana)` : '';
+                            appendLog(`Transformed ${it.name} → ${newFaceName}${lifeNote}`);
+                            setLastLocalAction(`Transformed into ${newFaceName}`);
+                            pushTriggers([{ source: newFaceName, effect: `Transformed!${lifeNote}`, kind: 'etb' }]);
                             setActiveMechanicCard(null);
                             return;
                           }
@@ -8411,6 +8691,86 @@ export function PlaytestView({
                   className="px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
                 >
                   Cast Anyway
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Portaled Etali / Free-Cast Exiled Spells Picker Modal */}
+      {exileCastModal &&
+        createPortal(
+          <div
+            className={`${themeClass} fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]`}
+            onClick={() => setExileCastModal(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Cast exiled spells from ${exileCastModal.sourceName}`}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-modal w-full max-w-lg rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] p-5 space-y-4 text-[var(--ink)]"
+              style={{ boxShadow: 'var(--shadow-float)' }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[17px] font-semibold tracking-[-0.02em]">{exileCastModal.sourceName}</h3>
+                  <p className="text-[12.5px] text-[var(--ink-secondary)] mt-0.5">
+                    Choose which exiled nonland spells to cast{exileCastModal.freeCast ? ' without paying their mana costs' : ''}. Uncast cards remain in exile.
+                  </p>
+                </div>
+                <button type="button" onClick={() => setExileCastModal(null)} className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {exileCastModal.cards.map((entry) => {
+                  const alreadyCast = (exileCastModal.castUids || []).includes(entry.uid);
+                  const isPerm = !['Instant', 'Sorcery'].includes(entry.card?.superType);
+                  return (
+                    <div key={entry.uid} className={`rounded-xl border p-3 flex flex-col gap-2.5 ${alreadyCast ? 'border-[var(--positive)]/40 bg-[var(--positive-soft)]/25 opacity-65' : 'border-[var(--line-strong)] bg-[var(--bg)]/60'}`}>
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-12 h-16 rounded-md overflow-hidden border border-[var(--line)] shrink-0">
+                          <CardArtwork card={entry.card} variant="thumb" className="w-full h-full" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold truncate">{entry.item.name}</div>
+                          <div className="text-[10.5px] font-mono-num text-[var(--ink-muted)] capitalize">
+                            {entry.owner === 'bot' ? "Opponent's deck" : 'Your deck'} · {entry.card?.superType || 'Spell'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={alreadyCast}
+                        onClick={() => {
+                          const remExile = (s) => ({ ...s, exile: s.exile.filter((c) => c.uid !== entry.uid) });
+                          if (entry.owner === 'player') setPlayer(remExile);
+                          else setBot(remExile);
+                          if (isPerm) {
+                            const placed = { ...entry.item, uid: `etali-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, tapped: false, summoningSick: true, owner: entry.owner };
+                            setPlayer((p) => ({ ...p, battlefield: [...p.battlefield, placed] }));
+                            executePermanentEtbTriggers(placed, entry.card);
+                          } else {
+                            const dest = entry.owner === 'player' ? setPlayer : setBot;
+                            dest((s) => ({ ...s, graveyard: [entry.item, ...s.graveyard] }));
+                          }
+                          setSpellsCastThisTurn((n) => n + 1);
+                          appendLog(`Cast ${entry.item.name} FREE from exile (${exileCastModal.sourceName})!`);
+                          setExileCastModal((prev) => prev ? { ...prev, castUids: [...(prev.castUids || []), entry.uid] } : null);
+                        }}
+                        className="w-full py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {alreadyCast ? 'Cast!' : exileCastModal.freeCast ? 'Cast Free' : 'Cast Spell'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setExileCastModal(null)} className="px-4 py-1.5 rounded-full border border-[var(--line-strong)] text-[12.5px] cursor-pointer">
+                  Done
                 </button>
               </div>
             </div>

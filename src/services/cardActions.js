@@ -634,7 +634,22 @@ export function getCardMechanics(card, item = {}) {
     label: item.phasedOut ? 'Phase In' : 'Phase Out',
   });
   if (isDoubleFacedCard(card)) {
-    actions.push({ id: 'flip_dfc', kind: 'flip', label: 'Flip Card Face' });
+    const transformM = String(card?.oracleText || '').match(/((?:\{[^}]+\}\s*)+):\s*transform\b([^.]*)/i);
+    if (transformM) {
+      const cost = transformM[1].replace(/\s+/g, '');
+      const sorceryOnly = /only as a sorcery/i.test(card?.oracleText || '');
+      const backLabel = item?.flipped ? card?.name?.split(' // ')?.[0] || 'Front Face' : card?.backFace?.name || card?.name?.split(' // ')?.[1] || 'Back Face';
+      actions.push({
+        id: 'transform_dfc',
+        kind: 'transform',
+        cost,
+        sorceryOnly,
+        label: item?.flipped ? `Flip back to ${backLabel}` : `Transform (${cost}) → ${backLabel}`,
+        primary: !item?.flipped,
+      });
+    } else {
+      actions.push({ id: 'flip_dfc', kind: 'flip', label: 'Flip Card Face' });
+    }
   }
 
   // 17. Manual Counters & Goad (Creatures, Artifacts, Planeswalkers)
@@ -978,9 +993,20 @@ export function buildTokenCopySpec(targetItem, targetCard, options = {}) {
  */
 export function getEffectiveCardForItem(item, getCard) {
   const base = getCard ? getCard(item?.name) : null;
-  if (!base || !item?.copyOverrides) return base;
+  if (!base) return base;
+  // Support real double-faced cards (e.g. Etali, Primal Conqueror // Etali, Primal Sickness)
+  let effective = base;
+  if (item?.flipped && base.backFace) {
+    effective = {
+      ...base,
+      ...base.backFace,
+      frontName: base.name,
+      backFace: base.backFace,
+    };
+  }
+  if (!item?.copyOverrides) return effective;
   const ov = item.copyOverrides;
-  let typeLine = base.typeLine || 'Permanent';
+  let typeLine = effective.typeLine || 'Permanent';
   if (ov.notLegendary) typeLine = typeLine.replace(/\bLegendary\s+/i, '').trim();
   for (const t of ov.addTypes || []) {
     if (!new RegExp(`\\b${t}\\b`, 'i').test(typeLine)) {
@@ -989,11 +1015,11 @@ export function getEffectiveCardForItem(item, getCard) {
   }
   const extraKwLine = ov.addKeywords?.length ? `\n${ov.addKeywords.join(', ')}` : '';
   return {
-    ...base,
+    ...effective,
     typeLine,
-    power: ov.overridePT ? String(ov.overridePT.power) : base.power,
-    toughness: ov.overridePT ? String(ov.overridePT.toughness) : base.toughness,
-    oracleText: `${base.oracleText || ''}${extraKwLine}`.trim(),
+    power: ov.overridePT ? String(ov.overridePT.power) : effective.power,
+    toughness: ov.overridePT ? String(ov.overridePT.toughness) : effective.toughness,
+    oracleText: `${effective.oracleText || ''}${extraKwLine}`.trim(),
   };
 }
 
@@ -1231,7 +1257,35 @@ export function parseAttackTriggers(card) {
         kind: 'exile_top_each',
         scope,
         tribe,
+        freeCast: /without paying/.test(s),
         label: "Exile top card of each player's library (free cast)",
+      });
+    }
+
+    // Etali, Primal Conqueror (or similar attack version): exile until nonland
+    if (/each player exiles cards from the top of their library until they exile a nonland card/.test(s)) {
+      triggers.push({
+        kind: 'exile_until_nonland_each',
+        scope,
+        tribe,
+        freeCast: /without paying/.test(s),
+        label: 'Each player exiles until nonland (cast free)',
+      });
+    }
+
+    // Locke, Treasure Hunter (Mug) & each-player mill triggers
+    const eachMillM = s.match(/each player mills? (a|an|one|two|three|four|five|\d+) cards?/);
+    if (eachMillM) {
+      const amount = parseWordCount(eachMillM[1]);
+      triggers.push({
+        kind: 'each_mill',
+        scope,
+        tribe,
+        amount,
+        treasureIfLand: /if a land card was milled this way,?\s*create a treasure/.test(s),
+        castOneUntilEnd: /until end of turn,?\s*you may cast a spell from among those cards/.test(s),
+        castAnyUntilEnd: /until end of turn,?\s*you may cast any number of spells? from among those cards/.test(s),
+        label: `Each player mills ${amount}${/if a land card was milled/.test(s) ? ' · Treasure if land' : ''}${/may cast/.test(s) ? ' · Cast from milled' : ''}`,
       });
     }
 
@@ -1759,11 +1813,33 @@ export function parsePermanentEtbTriggers(card) {
       triggers.push({ kind: 'damage_opp', amount, label: `Opponent loses ${amount} life` });
     }
 
-    // 6. Mill (Stitcher's Supplier)
-    const millM = clean.match(/\bmills? (a|an|one|two|three|four|five|\d+) cards?\b/);
-    if (millM) {
-      const amount = parseWordCount(millM[1]);
-      triggers.push({ kind: 'mill', amount, label: `Mill ${amount} card${amount > 1 ? 's' : ''}` });
+    // 6. Etali, Primal Conqueror ETB: each player exiles until nonland & cast free
+    if (/each player exiles cards from the top of their library until they exile a nonland card/.test(clean)) {
+      triggers.push({
+        kind: 'exile_until_nonland_each',
+        freeCast: /without paying/.test(clean),
+        label: 'Each player exiles until nonland (cast any free!)',
+      });
+    }
+
+    // 6b. Each player mills (e.g. ETB Mug / symmetrical mill)
+    const eachMillEtb = clean.match(/each player mills? (a|an|one|two|three|four|five|\d+) cards?/);
+    if (eachMillEtb) {
+      const amount = parseWordCount(eachMillEtb[1]);
+      triggers.push({
+        kind: 'each_mill',
+        amount,
+        treasureIfLand: /if a land card was milled this way,?\s*create a treasure/.test(clean),
+        castOneUntilEnd: /until end of turn,?\s*you may cast a spell from among those cards/.test(clean),
+        label: `Each player mills ${amount}`,
+      });
+    } else {
+      // 6c. Mill self (Stitcher's Supplier)
+      const millM = clean.match(/\bmills? (a|an|one|two|three|four|five|\d+) cards?\b/);
+      if (millM) {
+        const amount = parseWordCount(millM[1]);
+        triggers.push({ kind: 'mill', amount, label: `Mill ${amount} card${amount > 1 ? 's' : ''}` });
+      }
     }
 
     // 7. Scry / Surveil (Temple of Deceit, Undercity Sewers)

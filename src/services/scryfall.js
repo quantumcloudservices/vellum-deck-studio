@@ -30,6 +30,8 @@ function saveScryfallCache(cache) {
 
 export function normalizeScryfallCard(card) {
   const face = card.card_faces?.[0] || {};
+  const back = card.card_faces?.[1] || null;
+  const backImgs = back?.image_uris || null;
   const imageUris = card.image_uris || face.image_uris || {};
   const typeLine = card.type_line || face.type_line || 'Card';
   const superType = getSuperType(typeLine);
@@ -39,6 +41,24 @@ export function normalizeScryfallCard(card) {
   const eurFoil = card.prices?.eur_foil ? parseFloat(card.prices.eur_foil) : null;
   const frameEffects = card.frame_effects || [];
   const promoTypes = card.promo_types || [];
+
+  const backFace = back
+    ? {
+        name: back.name || card.name.split(' // ')[1] || card.name,
+        manaCost: back.mana_cost || '',
+        typeLine: back.type_line || typeLine,
+        superType: getSuperType(back.type_line || typeLine),
+        colors: back.colors || card.colors || [],
+        oracleText: back.oracle_text || '',
+        power: back.power ?? null,
+        toughness: back.toughness ?? null,
+        loyalty: back.loyalty ?? null,
+        defense: back.defense ?? null,
+        imageNormal: backImgs?.normal || backImgs?.large || null,
+        imageSmall: backImgs?.small || backImgs?.normal || null,
+        imageArtCrop: backImgs?.art_crop || backImgs?.normal || null,
+      }
+    : null;
 
   return {
     name: card.name,
@@ -61,6 +81,7 @@ export function normalizeScryfallCard(card) {
     toughness: card.toughness || face.toughness || null,
     loyalty: card.loyalty || face.loyalty || null,
     defense: card.defense || face.defense || null,
+    backFace,
     usd: usd ?? undefined,
     usdFoil: usdFoil ?? undefined,
     eur: eur ?? undefined,

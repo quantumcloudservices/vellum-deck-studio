@@ -210,6 +210,8 @@ const FALLBACK_STATS = {
   'glorybringer': { power: 4, toughness: 4, keywords: ['flying', 'haste'] },
   'scourge of the throne': { power: 5, toughness: 5, keywords: ['flying'] },
   'etali, primal conqueror': { power: 7, toughness: 7, keywords: ['trample'] },
+  'etali, primal sickness': { power: 11, toughness: 11, keywords: ['trample', 'indestructible'], poisonOnDamage: true },
+  'locke, treasure hunter': { power: 2, toughness: 3, keywords: [], cantBeBlockedByGreaterPower: true },
 };
 
 export function extractKeywords(oracleText = '') {
@@ -227,6 +229,9 @@ export function extractKeywords(oracleText = '') {
     'double strike',
     'defender',
     'menace',
+    'infect',
+    'indestructible',
+    'skulk',
   ]) {
     if (new RegExp(`\\b${kw}\\b`).test(t)) kws.push(kw);
   }
@@ -249,9 +254,19 @@ export function getCreatureStats(card, overrideStats = null) {
     tRaw !== null && tRaw !== undefined && /^\d+$/.test(String(tRaw))
       ? parseInt(tRaw, 10)
       : fb?.toughness ?? 2;
-  const textKws = extractKeywords(card.oracleText || '');
+  const oracleLow = (card.oracleText || '').toLowerCase();
+  const textKws = extractKeywords(oracleLow);
   const keywords = [...new Set([...(fb?.keywords || []), ...textKws])];
-  return { power, toughness, keywords };
+  const toxicM = oracleLow.match(/\btoxic\s+(\d+)\b/);
+  const toxic = toxicM ? parseInt(toxicM[1], 10) : fb?.toxic || 0;
+  const poisonOnDamage =
+    Boolean(fb?.poisonOnDamage) ||
+    /deals combat damage to a player,?\s*(?:that player|they)\s+gets?\s+that many poison counters/.test(oracleLow);
+  const cantBeBlockedByGreaterPower =
+    Boolean(fb?.cantBeBlockedByGreaterPower) ||
+    keywords.includes('skulk') ||
+    /can['’]t be blocked by creatures with greater power/.test(oracleLow);
+  return { power, toughness, keywords, toxic, poisonOnDamage, cantBeBlockedByGreaterPower };
 }
 
 export function isCreatureCard(card) {
@@ -262,10 +277,15 @@ export function isCreatureCard(card) {
 export function canBlockAttacker(blockerStats, attackerStats) {
   if (!blockerStats || !attackerStats) return false;
   if (attackerStats.keywords?.includes('flying')) {
-    return (
-      blockerStats.keywords?.includes('flying') ||
-      blockerStats.keywords?.includes('reach')
-    );
+    if (
+      !blockerStats.keywords?.includes('flying') &&
+      !blockerStats.keywords?.includes('reach')
+    ) {
+      return false;
+    }
+  }
+  if (attackerStats.cantBeBlockedByGreaterPower && blockerStats.power > attackerStats.power) {
+    return false;
   }
   return true;
 }
@@ -286,6 +306,8 @@ export function resolveCombat({
 }) {
   let nextAttackerLife = attackerLife;
   let nextDefenderLife = defenderLife;
+  let poisonToDefender = 0;
+  let poisonToAttacker = 0;
   const deadAttackerUids = new Set();
   const deadDefenderUids = new Set();
   const combatDamageByUid = {};
@@ -298,20 +320,35 @@ export function resolveCombat({
       .map((id) => defenders.find((d) => d.uid === id))
       .filter(Boolean);
     const aDoubleStrike = Boolean(aStats.keywords?.includes('double strike'));
+    const aInfect = Boolean(aStats.keywords?.includes('infect'));
+    const aIndestructible = Boolean(aStats.keywords?.includes('indestructible'));
+    const applyPlayerHit = (dmg, extraLabel = '') => {
+      if (dmg <= 0) return;
+      if (aInfect) {
+        poisonToDefender += dmg;
+        log.push(`${att.name} deals ${dmg} poison counter${dmg > 1 ? 's' : ''} (infect)${extraLabel} to ${defenderLabel}`);
+      } else {
+        nextDefenderLife -= dmg;
+        log.push(`${att.name} (${aStats.power}/${aStats.toughness}${aDoubleStrike ? ', double strike' : ''}) hits ${defenderLabel} for ${dmg}${extraLabel}`);
+        if (aStats.poisonOnDamage) {
+          poisonToDefender += dmg;
+          log.push(`${defenderLabel} gets ${dmg} poison counter${dmg > 1 ? 's' : ''} (${att.name})`);
+        }
+      }
+      if (aStats.toxic > 0) {
+        poisonToDefender += aStats.toxic;
+        log.push(`${defenderLabel} gets ${aStats.toxic} poison counter${aStats.toxic > 1 ? 's' : ''} (toxic ${aStats.toxic})`);
+      }
+      combatDamageByUid[att.uid] = (combatDamageByUid[att.uid] || 0) + dmg;
+      if (aStats.keywords?.includes('lifelink')) {
+        nextAttackerLife += dmg;
+        log.push(`${attackerLabel} gains ${dmg} life (lifelink)`);
+      }
+    };
 
     if (blockers.length === 0) {
       const dmg = Math.max(0, aStats.power) * (aDoubleStrike ? 2 : 1);
-      if (dmg > 0) {
-        nextDefenderLife -= dmg;
-        combatDamageByUid[att.uid] = dmg;
-        log.push(
-          `${att.name} (${aStats.power}/${aStats.toughness}${aDoubleStrike ? ', double strike' : ''}) hits ${defenderLabel} for ${dmg}`
-        );
-        if (aStats.keywords?.includes('lifelink')) {
-          nextAttackerLife += dmg;
-          log.push(`${attackerLabel} gains ${dmg} life (lifelink)`);
-        }
-      }
+      applyPlayerHit(dmg);
       continue;
     }
 
@@ -333,7 +370,7 @@ export function resolveCombat({
       remainingAttackDmg -= dealt;
       totalDealtByAttacker += dealt;
 
-      const killsBlocker = dealt > 0 && (aDeathtouch || dealt >= bStats.toughness);
+      const killsBlocker = dealt > 0 && !bStats.keywords?.includes('indestructible') && (aDeathtouch || dealt >= bStats.toughness);
       if (killsBlocker) {
         deadDefenderUids.add(blk.uid);
       }
@@ -356,17 +393,15 @@ export function resolveCombat({
     }
 
     if (aTrample && remainingAttackDmg > 0) {
-      nextDefenderLife -= remainingAttackDmg;
-      combatDamageByUid[att.uid] = (combatDamageByUid[att.uid] || 0) + remainingAttackDmg;
+      applyPlayerHit(remainingAttackDmg, ' (trample)');
       totalDealtByAttacker += remainingAttackDmg;
-      log.push(`${att.name} tramples over for ${remainingAttackDmg}`);
     }
 
-    if (aLifelink && totalDealtByAttacker > 0) {
+    if (aLifelink && totalDealtByAttacker > 0 && remainingAttackDmg <= 0) {
       nextAttackerLife += totalDealtByAttacker;
     }
 
-    if (attackerDead || damageToAttacker >= aStats.toughness) {
+    if (!aIndestructible && (attackerDead || damageToAttacker >= aStats.toughness)) {
       deadAttackerUids.add(att.uid);
     }
   }
@@ -374,6 +409,8 @@ export function resolveCombat({
   return {
     nextAttackerLife,
     nextDefenderLife,
+    poisonToDefender,
+    poisonToAttacker,
     deadAttackerUids: [...deadAttackerUids],
     deadDefenderUids: [...deadDefenderUids],
     combatDamageByUid,
