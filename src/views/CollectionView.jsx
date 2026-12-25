@@ -15,6 +15,7 @@ import {
   FolderPlus,
   Pencil,
   Trash2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
@@ -185,6 +186,11 @@ export function CollectionView({
   const [sortBy, setSortBy] = useState('value_desc');
   const [viewMode, setViewMode] = useState('grid');
   const [showSets, setShowSets] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const activeFilterCount =
+    (selectedColors.length > 0 ? 1 : 0) +
+    (rarity !== 'All' ? 1 : 0) +
+    (condition !== 'All' ? 1 : 0);
 
   const binderNames = useMemo(() => binders.map((b) => b.name), [binders]);
   const binderTabs = useMemo(
@@ -280,12 +286,12 @@ export function CollectionView({
   return (
     <div className="animate-view space-y-6 pb-12">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line)] pb-4 sm:pb-5">
         <div>
-          <h1 className="text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
+          <h1 className="text-[26px] sm:text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
             Collection
           </h1>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[var(--ink-secondary)] mt-1.5 font-mono-num">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] sm:text-[13px] text-[var(--ink-secondary)] mt-1 font-mono-num">
             <span>{totalFilteredCopies} copies</span>
             <span>·</span>
             <span>{filtered.length} entries</span>
@@ -293,36 +299,36 @@ export function CollectionView({
             <span className="text-[var(--ink)] font-medium">{formatUSD(totalFilteredValue)}</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0">
           <button
             onClick={() => setShowSets((v) => !v)}
-            className={`px-3.5 py-2 rounded-full border text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full border text-[12px] sm:text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               showSets
                 ? 'bg-[var(--surface-subtle)] border-[var(--line-strong)] text-[var(--ink)]'
                 : 'border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
             }`}
           >
-            Set Progress
+            Sets
           </button>
           <button
             onClick={() => onOpenImportExport?.({ tab: 'import', entries: filtered, label: binderTab })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12px] sm:text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             Import
           </button>
           <button
             onClick={handleExport}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12px] sm:text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
           <button
             onClick={onOpenAddCard}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] sm:text-[12.5px] font-medium whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             Add Card
           </button>
         </div>
@@ -433,60 +439,81 @@ export function CollectionView({
         )}
       </div>
 
-      {/* Filter Bar */}
+      {/* Filter Bar (collapsible on mobile so cards appear above the fold!) */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-center justify-between gap-2.5">
         <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
-          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[180px] sm:max-w-[260px]">
-            <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter name, type, set…"
-              className="w-full pl-9 pr-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[13px] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
-            />
+          <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[180px] sm:max-w-[260px]">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter name, type, set…"
+                className="w-full pl-9 pr-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[13px] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12.5px] font-medium shrink-0 cursor-pointer ${
+                mobileFiltersOpen || activeFilterCount > 0
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]'
+                  : 'bg-[var(--surface)] border-[var(--line-strong)] text-[var(--ink-secondary)]'
+              }`}
+              aria-expanded={mobileFiltersOpen}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+            </button>
           </div>
 
-          <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] shrink-0 max-w-full overflow-x-auto no-scrollbar">
-            {COLORS.map((c) => {
-              const active = selectedColors.includes(c);
-              return (
-                <button
-                  key={c}
-                  onClick={() => toggleColor(c)}
-                  className={`p-1 rounded-full transition-all cursor-pointer ${
-                    active ? 'ring-2 ring-[var(--ink)] scale-105' : 'opacity-45 hover:opacity-100'
-                  }`}
-                  title={`Filter by ${c}`}
-                >
-                  <ManaPip symbol={c} size="xs" />
-                </button>
-              );
-            })}
+          <div
+            className={`${
+              mobileFiltersOpen ? 'flex' : 'hidden'
+            } sm:flex flex-wrap xl:flex-nowrap items-center gap-2 w-full sm:w-auto`}
+          >
+            <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] shrink-0 max-w-full overflow-x-auto no-scrollbar">
+              {COLORS.map((c) => {
+                const active = selectedColors.includes(c);
+                return (
+                  <button
+                    key={c}
+                    onClick={() => toggleColor(c)}
+                    className={`p-1 rounded-full transition-all cursor-pointer ${
+                      active ? 'ring-2 ring-[var(--ink)] scale-105' : 'opacity-45 hover:opacity-100'
+                    }`}
+                    title={`Filter by ${c}`}
+                  >
+                    <ManaPip symbol={c} size="xs" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <select
+              value={rarity}
+              onChange={(e) => setRarity(e.target.value)}
+              className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px] capitalize cursor-pointer shrink-0"
+            >
+              {RARITIES.map((r) => (
+                <option key={r} value={r}>
+                  {r === 'All' ? 'All Rarities' : r}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={condition}
+              onChange={(e) => setCondition(e.target.value)}
+              className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px] font-mono-num cursor-pointer shrink-0"
+            >
+              {CONDITIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'All' ? 'Any Cond.' : c}
+                </option>
+              ))}
+            </select>
           </div>
-
-          <select
-            value={rarity}
-            onChange={(e) => setRarity(e.target.value)}
-            className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px] capitalize cursor-pointer shrink-0"
-          >
-            {RARITIES.map((r) => (
-              <option key={r} value={r}>
-                {r === 'All' ? 'All Rarities' : r}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={condition}
-            onChange={(e) => setCondition(e.target.value)}
-            className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px] font-mono-num cursor-pointer shrink-0"
-          >
-            {CONDITIONS.map((c) => (
-              <option key={c} value={c}>
-                {c === 'All' ? 'Any Cond.' : c}
-              </option>
-            ))}
-          </select>
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">

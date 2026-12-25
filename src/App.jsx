@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
+  LayoutGrid,
   Library,
   Layers,
   Play,
@@ -9,6 +10,7 @@ import {
   Sun,
   Moon,
   RotateCcw,
+  RefreshCw,
   Check,
   Plus,
   Wand2,
@@ -19,6 +21,7 @@ import {
   Compass,
   MessageSquarePlus,
   Users,
+  ChevronRight,
 } from 'lucide-react';
 import {
   CARD_CATALOG,
@@ -31,7 +34,9 @@ import {
   downloadTextFile,
   fetchCardPrintBySet,
   hydrateCardsFromScryfall,
+  loadLastPricesSyncedAt,
   loadScryfallCache,
+  PRICE_REFRESH_TTL_MS,
 } from './services/scryfall.js';
 import { decodeDeckPayload } from './services/deckShare.js';
 import { VellumMark } from './components/ManaSymbols.jsx';
@@ -107,17 +112,21 @@ function loadPersistedState() {
 }
 
 const NAV_ITEMS = [
-  { id: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard },
-  { id: 'collection', label: 'Collection', short: 'Vault', icon: Library },
-  { id: 'scanner', label: 'Scanner', short: 'Scan', icon: ScanLine },
-  { id: 'decks', label: 'Decks', short: 'Decks', icon: Layers },
-  { id: 'atlas', label: 'Atlas', short: 'Atlas', icon: Compass },
-  { id: 'smartbrew', label: 'Smart Brew', short: 'Brew', icon: Wand2 },
-  { id: 'playtest', label: 'Playtest', short: 'Play', icon: Play },
-  { id: 'tradelist', label: 'Trade List', short: 'Trade', icon: Share2 },
-  { id: 'buylist', label: 'Buy List', short: 'Buy', icon: ShoppingBag },
-  { id: 'community', label: 'Community', short: 'Social', icon: Users },
+  { id: 'overview', label: 'Overview', short: 'Home', desc: 'Vault summary & recent activity', icon: LayoutDashboard },
+  { id: 'collection', label: 'Collection', short: 'Vault', desc: 'Cards, binders & progress', icon: Library },
+  { id: 'scanner', label: 'Scanner', short: 'Scan', desc: 'Camera & photo OCR import', icon: ScanLine },
+  { id: 'decks', label: 'Decks', short: 'Decks', desc: 'Build lists, coach & proxies', icon: Layers },
+  { id: 'atlas', label: 'Atlas', short: 'Atlas', desc: 'Shared staple pool', icon: Compass },
+  { id: 'smartbrew', label: 'Smart Brew', short: 'Brew', desc: 'Prompt-to-deck builder', icon: Wand2 },
+  { id: 'playtest', label: 'Playtest', short: 'Play', desc: 'Bot & online PvP arena', icon: Play },
+  { id: 'tradelist', label: 'Trade List', short: 'Trade', desc: 'Shareable trade binders', icon: Share2 },
+  { id: 'buylist', label: 'Buy List', short: 'Buy', desc: 'Missing cards & prices', icon: ShoppingBag },
+  { id: 'community', label: 'Community', short: 'Social', desc: 'Friends, chat & trades', icon: Users },
 ];
+
+const MOBILE_PRIMARY_IDS = new Set(['overview', 'collection', 'scanner', 'decks']);
+const MOBILE_PRIMARY_ITEMS = NAV_ITEMS.filter((item) => MOBILE_PRIMARY_IDS.has(item.id));
+const MOBILE_MORE_ITEMS = NAV_ITEMS.filter((item) => !MOBILE_PRIMARY_IDS.has(item.id));
 
 export default function App() {
   const deviceId = useMemo(() => getDeviceId(), []);
@@ -205,6 +214,7 @@ export default function App() {
   }, [initialShared, initialSharedDeck, initial]);
 
   const [view, setView] = useState(initialRoute);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [isInstalled, setIsInstalled] = useState(
@@ -227,12 +237,23 @@ export default function App() {
 
   const [scryfallCache, setScryfallCache] = useState(() => loadScryfallCache());
   const [syncState, setSyncState] = useState('syncing'); // 'syncing' | 'ready' | 'offline'
+  const [pricesUpdatedAt, setPricesUpdatedAt] = useState(() => loadLastPricesSyncedAt());
 
   const [activeDeckId, setActiveDeckId] = useState(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
+    setMobileMoreOpen(false);
   }, [view, activeDeckId]);
+
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileMoreOpen]);
   const [lastAddedDeckCard, setLastAddedDeckCard] = useState(null);
   const [playtestDeckId, setPlaytestDeckId] = useState(INITIAL_DECKS[0].id);
   const [inCombatMode, setInCombatMode] = useState(false);
@@ -1016,27 +1037,62 @@ export default function App() {
     return m;
   }, []);
 
-  // Hydrate all known card names from Scryfall in 1-2 batched requests
+  // Hydrate missing or >24h-stale cards from Scryfall (preserves chosen prints)
+  const scryfallCacheRef = React.useRef(scryfallCache);
+  scryfallCacheRef.current = scryfallCache;
+  const printPrefsRef = React.useRef(printPrefs);
+  printPrefsRef.current = printPrefs;
+  const allCardNamesRef = React.useRef([]);
+  allCardNamesRef.current = [
+    ...CARD_CATALOG.map((c) => c.name),
+    ...collection.map((e) => e.name),
+    ...wishlist.map((w) => w.name),
+    ...decks.flatMap((d) => d.cards.map((c) => c.name)),
+  ];
+
+  const runDailyPriceRefresh = useCallback(async ({ force = false, quiet = true } = {}) => {
+    setSyncState('syncing');
+    const updated = await hydrateCardsFromScryfall(
+      allCardNamesRef.current,
+      scryfallCacheRef.current,
+      { force, printPrefs: printPrefsRef.current }
+    );
+    setScryfallCache(updated);
+    const anyArt = Object.values(updated).some((v) => v?.imageNormal);
+    setSyncState(anyArt ? 'ready' : 'offline');
+    const nextTs = loadLastPricesSyncedAt();
+    if (nextTs) setPricesUpdatedAt(nextTs);
+    if (!quiet) {
+      notify(anyArt ? 'Refreshed Scryfall prices (daily sync reset)' : 'Offline — keeping cached prices');
+    }
+  }, [notify]);
+
   useEffect(() => {
-    let cancelled = false;
-    const allNames = new Set([
-      ...CARD_CATALOG.map((c) => c.name),
-      ...collection.map((e) => e.name),
-      ...wishlist.map((w) => w.name),
-      ...decks.flatMap((d) => d.cards.map((c) => c.name)),
-    ]);
+    runDailyPriceRefresh({ force: false, quiet: true });
 
-    hydrateCardsFromScryfall([...allNames], scryfallCache).then((updated) => {
-      if (cancelled) return;
-      setScryfallCache(updated);
-      const anyArt = Object.values(updated).some((v) => v?.imageNormal);
-      setSyncState(anyArt ? 'ready' : 'offline');
-    });
-
-    return () => {
-      cancelled = true;
+    // If tab stays open past 24h, re-check once when returning to the app
+    const onVisChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const last = loadLastPricesSyncedAt();
+      if (!last || Date.now() - last >= PRICE_REFRESH_TTL_MS) {
+        runDailyPriceRefresh({ force: false, quiet: true });
+      }
     };
-  }, []);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [runDailyPriceRefresh]);
+
+  const pricesUpdatedLabel = useMemo(() => {
+    if (syncState === 'syncing') return 'Syncing prices…';
+    if (syncState === 'offline') return 'Offline cache';
+    if (!pricesUpdatedAt) return 'Daily sync ready';
+    const mins = Math.floor((Date.now() - pricesUpdatedAt) / 60000);
+    if (mins < 2) return 'Prices just updated';
+    if (mins < 60) return `Prices ${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `Prices ${hrs}h ago`;
+    return `Prices ${Math.floor(hrs / 24)}d ago`;
+  }, [syncState, pricesUpdatedAt]);
 
   const getCard = useCallback(
     (name) => {
@@ -2261,23 +2317,31 @@ export default function App() {
               Install Mobile App
             </button>
           )}
-          <div className="flex items-center gap-2 text-[11px] text-[var(--ink-muted)] px-1">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                syncState === 'ready'
-                  ? 'bg-[var(--positive)]'
-                  : syncState === 'syncing'
-                  ? 'bg-[var(--warning)] animate-pulse'
-                  : 'bg-[var(--ink-muted)]'
-              }`}
-            />
-            <span>
-              {syncState === 'ready'
-                ? 'Scryfall art synced'
-                : syncState === 'syncing'
-                ? 'Syncing card art…'
-                : 'Offline plate mode'}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)] px-1">
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  syncState === 'ready'
+                    ? 'bg-[var(--positive)]'
+                    : syncState === 'syncing'
+                    ? 'bg-[var(--warning)] animate-pulse'
+                    : 'bg-[var(--ink-muted)]'
+                }`}
+              />
+              <span className="truncate" title="Scryfall market snapshot auto-refreshes every 24 hours">
+                {pricesUpdatedLabel}
+              </span>
             </span>
+            <button
+              type="button"
+              disabled={syncState === 'syncing'}
+              onClick={() => runDailyPriceRefresh({ force: true, quiet: false })}
+              className="p-1 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 cursor-pointer shrink-0"
+              title="Refresh Scryfall prices now"
+              aria-label="Refresh Scryfall prices"
+            >
+              <RefreshCw className={`w-3 h-3 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -2325,10 +2389,10 @@ export default function App() {
 
       {/* Mobile Top Header (hidden in Playtest Combat Mode) */}
       {!hideAppChrome && (
-      <header className="lg:hidden sticky top-0 z-30 safe-top flex items-center justify-between px-4 pb-3 border-b border-[var(--line)] bg-[var(--surface)]/92 backdrop-blur-md">
+      <header className="lg:hidden sticky top-0 z-30 safe-top flex items-center justify-between px-4 pb-2.5 border-b border-[var(--line)] bg-[var(--surface)]/92 backdrop-blur-md">
         <button
           onClick={() => setView('overview')}
-          className="flex items-center gap-2 cursor-pointer"
+          className="flex items-center gap-2 min-h-[40px] cursor-pointer"
         >
           <VellumMark className="w-5 h-5 text-[var(--ink)]" />
           <span className="text-[16px] font-semibold tracking-[-0.025em]">Vellum</span>
@@ -2337,16 +2401,30 @@ export default function App() {
           {!isInstalled && (
             <button
               onClick={handleInstallClick}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium mr-1 cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[34px] rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11.5px] font-medium mr-0.5 cursor-pointer"
               aria-label="Install app"
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3.5 h-3.5" />
               Install
             </button>
           )}
           <button
+            onClick={() => setPaletteOpen(true)}
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[var(--surface-subtle)] cursor-pointer"
+            aria-label="Quick search"
+          >
+            <Search className="w-[18px] h-[18px]" />
+          </button>
+          <button
+            onClick={() => setDarkMode((d) => !d)}
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[var(--surface-subtle)] cursor-pointer"
+            aria-label="Toggle theme"
+          >
+            {darkMode ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+          </button>
+          <button
             onClick={() => setView('account')}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[11px] font-semibold mr-1 cursor-pointer shrink-0 overflow-hidden"
+            className="w-8 h-8 ml-0.5 rounded-full flex items-center justify-center text-white text-[12px] font-semibold cursor-pointer shrink-0 overflow-hidden ring-1 ring-[var(--line-strong)]"
             style={{ backgroundColor: activeAccount?.avatarColor || '#6366f1' }}
             aria-label="Account profile"
           >
@@ -2355,27 +2433,6 @@ export default function App() {
             ) : (
               (firebaseUser?.displayName || activeAccount?.name || 'P').slice(0, 1).toUpperCase()
             )}
-          </button>
-          <button
-            onClick={() => setView('scanner')}
-            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
-            aria-label="Open scanner"
-          >
-            <ScanLine className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setPaletteOpen(true)}
-            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
-            aria-label="Quick search"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setDarkMode((d) => !d)}
-            className="p-2 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
-            aria-label="Toggle theme"
-          >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </header>
@@ -2386,7 +2443,7 @@ export default function App() {
         className={
           hideAppChrome
             ? 'flex-1 min-w-0 w-full h-[100dvh] overflow-hidden'
-            : 'flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-6 lg:pt-9 pb-24 lg:pb-12 max-w-[1440px] w-full mx-auto'
+            : 'flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-4 sm:pt-6 lg:pt-9 pb-28 lg:pb-12 max-w-[1440px] w-full mx-auto'
         }
       >
         {view === 'overview' && (
@@ -2792,27 +2849,274 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation (hidden in Playtest Combat Mode) */}
-      {!hideAppChrome && (
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom flex items-center justify-around border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md px-0.5 pt-1.5">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = view === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setView(item.id)}
-              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-lg text-[9px] font-medium tracking-[-0.02em] leading-none cursor-pointer ${
-                active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
-              }`}
+      {/* Mobile 5-Slot Bottom Tab Bar + More Drawer (hidden in Playtest Combat Mode) */}
+      {!hideAppChrome && (() => {
+        const moreActive = MOBILE_MORE_ITEMS.some((m) => m.id === view) || view === 'account';
+        const moreBadge = communityBadgeCount;
+        const orderedTabs = [
+          MOBILE_PRIMARY_ITEMS[0], // Home
+          MOBILE_PRIMARY_ITEMS[1], // Vault
+          MOBILE_PRIMARY_ITEMS[2], // Scan (center thumb slot)
+          MOBILE_PRIMARY_ITEMS[3], // Decks
+        ];
+        return (
+          <>
+            <nav
+              aria-label="Primary navigation"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom grid grid-cols-5 items-end border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md px-2 pt-1.5"
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-full">{item.short}</span>
-            </button>
-          );
-        })}
-      </nav>
-      )}
+              {orderedTabs.map((item) => {
+                const Icon = item.icon;
+                const active = view === item.id;
+                const isScan = item.id === 'scanner';
+                if (isScan) {
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setMobileMoreOpen(false);
+                        setView(item.id);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 pb-1 cursor-pointer group"
+                      aria-current={active ? 'page' : undefined}
+                    >
+                      <span
+                        className={`-mt-4 w-12 h-12 rounded-2xl flex items-center justify-center transition-transform active:scale-95 ${
+                          active
+                            ? 'bg-[var(--accent)] text-[var(--accent-ink)] ring-2 ring-[var(--accent-glow)]'
+                            : 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                        }`}
+                        style={{ boxShadow: 'var(--shadow-float)' }}
+                      >
+                        <Icon className="w-5 h-5" />
+                      </span>
+                      <span className={`text-[10.5px] font-medium leading-none ${active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
+                        {item.short}
+                      </span>
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setView(item.id);
+                    }}
+                    className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl pb-1 text-[10.5px] font-medium leading-none cursor-pointer transition-colors ${
+                      active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
+                    }`}
+                    aria-current={active ? 'page' : undefined}
+                  >
+                    <span
+                      className={`px-3 py-1 rounded-full transition-colors ${
+                        active ? 'bg-[var(--accent-soft)]' : ''
+                      }`}
+                    >
+                      <Icon className="w-[18px] h-[18px]" />
+                    </span>
+                    <span>{item.short}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen((o) => !o)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl pb-1 text-[10.5px] font-medium leading-none cursor-pointer transition-colors ${
+                  mobileMoreOpen || moreActive ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
+                }`}
+                aria-expanded={mobileMoreOpen}
+                aria-label="More modules and settings"
+              >
+                <span
+                  className={`relative px-3 py-1 rounded-full transition-colors ${
+                    mobileMoreOpen || moreActive ? 'bg-[var(--accent-soft)]' : ''
+                  }`}
+                >
+                  <LayoutGrid className="w-[18px] h-[18px]" />
+                  {moreBadge > 0 && (
+                    <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-[var(--danger)] ring-2 ring-[var(--surface)]" />
+                  )}
+                </span>
+                <span>More</span>
+              </button>
+            </nav>
+
+            {mobileMoreOpen && (
+              <div
+                className="lg:hidden fixed inset-0 z-40 flex items-end bg-black/48 backdrop-blur-[2px]"
+                onClick={() => setMobileMoreOpen(false)}
+                role="dialog"
+                aria-modal="true"
+                aria-label="All modules"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="animate-sheet safe-bottom w-full rounded-t-[24px] border-t border-[var(--line-strong)] bg-[var(--surface)] px-4 pt-3 pb-5 space-y-4 max-h-[85dvh] overflow-y-auto overscroll-contain"
+                  style={{ boxShadow: 'var(--shadow-float)' }}
+                >
+                  <div className="w-10 h-1 rounded-full bg-[var(--line-strong)] mx-auto" />
+
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Modules</h2>
+                    <button
+                      type="button"
+                      onClick={() => setMobileMoreOpen(false)}
+                      className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--surface-subtle)] cursor-pointer"
+                      aria-label="Close menu"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {MOBILE_MORE_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      const active = view === item.id;
+                      const badge =
+                        item.id === 'atlas'
+                          ? atlasPool.length
+                          : item.id === 'buylist'
+                          ? totalMissingCount + wishlist.length
+                          : item.id === 'community'
+                          ? communityBadgeCount
+                          : null;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            if (item.id === 'buylist') setBuyListScope('all');
+                            setMobileMoreOpen(false);
+                            setView(item.id);
+                          }}
+                          className={`min-h-[68px] p-3.5 rounded-2xl border text-left flex flex-col justify-between gap-2 cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]'
+                              : 'bg-[var(--bg)]/70 border-[var(--line)] text-[var(--ink)] hover:border-[var(--line-strong)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Icon className="w-[18px] h-[18px] shrink-0" />
+                            {badge !== null && badge > 0 && (
+                              <span
+                                className={`font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-full ${
+                                  active
+                                    ? 'bg-white/20 text-inherit'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
+                                }`}
+                              >
+                                {badge}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <div className="text-[13.5px] font-semibold leading-tight">{item.label}</div>
+                            <div
+                              className={`text-[11px] mt-0.5 leading-snug truncate ${
+                                active ? 'opacity-80' : 'text-[var(--ink-muted)]'
+                              }`}
+                            >
+                              {item.desc}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Account Row */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setView('account');
+                    }}
+                    className={`w-full flex items-center gap-3 p-3 rounded-2xl border text-left cursor-pointer transition-colors ${
+                      view === 'account'
+                        ? 'border-[var(--ink)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--line)] bg-[var(--bg)]/70'
+                    }`}
+                  >
+                    {firebaseUser?.photoURL ? (
+                      <img
+                        src={firebaseUser.photoURL}
+                        alt=""
+                        className="w-9 h-9 rounded-full object-cover border border-[var(--line-strong)] shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[13px] font-semibold shrink-0"
+                        style={{ backgroundColor: activeAccount?.avatarColor || '#6366f1' }}
+                      >
+                        {(firebaseUser?.displayName || activeAccount?.name || 'P').slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-semibold text-[var(--ink)] truncate">
+                        {firebaseUser?.displayName || 'Account & Cloud Sync'}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--ink-muted)] truncate">
+                        {firebaseUser
+                          ? cloudSyncStatus === 'syncing'
+                            ? 'Syncing vault…'
+                            : 'Cloud synced · Tap to manage'
+                          : `Guest device · ${deviceId.slice(-4).toUpperCase()}`}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+                  </button>
+
+                  {/* Quick Preferences Row */}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDarkMode((d) => !d)}
+                      className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] text-[12.5px] font-medium text-[var(--ink-secondary)] cursor-pointer"
+                    >
+                      {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                      {darkMode ? 'Light' : 'Dark'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncState === 'syncing'}
+                      onClick={() => runDailyPriceRefresh({ force: true, quiet: false })}
+                      className="min-h-[42px] px-3.5 rounded-xl border border-[var(--line)] inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-secondary)] disabled:opacity-45 cursor-pointer"
+                      title={pricesUpdatedLabel}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
+                      Prices
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = currency === 'USD' ? 'EUR' : 'USD';
+                        setCurrency(next);
+                        window.__SIGIL_CURRENCY = next;
+                        notify(`Switched pricing to ${next}`);
+                      }}
+                      className="min-h-[42px] px-3.5 rounded-xl border border-[var(--line)] font-mono-num text-[12.5px] font-medium text-[var(--ink-secondary)] cursor-pointer"
+                    >
+                      {currency}
+                    </button>
+                    <a
+                      href={`https://github.com/quantumcloudservices/vellum-deck-studio/issues/new?title=${encodeURIComponent(`[Beta Feedback] ${view}`)}&body=${encodeURIComponent(`**Module:** ${view}\n**URL:** ${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}\n\n**What happened / suggestion:**\n`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-3.5 rounded-xl border border-[var(--line)] inline-flex items-center justify-center text-[var(--ink-secondary)]"
+                      aria-label="Send feedback"
+                    >
+                      <MessageSquarePlus className="w-4 h-4" />
+                    </a>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {/* Slide-Over Card Inspector */}
       <CardInspectorModal

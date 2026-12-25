@@ -180,6 +180,21 @@
   textarea {
     outline-color: var(--ink);
     outline-offset: 2px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari from auto-zooming on focused fields under 16px */
+  @media (max-width: 1023px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
@@ -393,6 +408,20 @@
   animation: modalIn 220ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
 }
 
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-sheet {
+  animation: sheetIn 260ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
+}
+
 /* Hide scrollbars on horizontal filter rails while keeping scroll */
 .no-scrollbar {
   -ms-overflow-style: none;
@@ -542,6 +571,7 @@
   .animate-view,
   .animate-drawer,
   .animate-modal,
+  .animate-sheet,
   .animate-scan-band,
   .scan-laser::after {
     animation: none;
@@ -551,5 +581,67 @@
   .card-glare {
     transition: none;
     transform: none;
+  }
+}
+
+/* Printable 3×3 63×88mm proxy sheet (zero pop-up blocker / blank tab issues) */
+@media print {
+  body.printing-proxies {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.printing-proxies::before {
+    display: none !important;
+  }
+  body.printing-proxies > *:not(#vellum-print-sheet) {
+    display: none !important;
+  }
+  body.printing-proxies #vellum-print-sheet {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  body.printing-proxies #vellum-print-sheet .proxy-sheet-shell {
+    max-width: none !important;
+    max-height: none !important;
+    width: auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+  body.printing-proxies #vellum-print-sheet .proxy-no-print {
+    display: none !important;
+  }
+  body.printing-proxies #vellum-print-sheet .proxy-grid-scroll {
+    overflow: visible !important;
+    max-height: none !important;
+    padding: 0 !important;
+  }
+  body.printing-proxies #vellum-print-sheet .proxy-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 63mm) !important;
+    gap: 1.5mm !important;
+    justify-content: center !important;
+  }
+  body.printing-proxies #vellum-print-sheet .proxy-card {
+    width: 63mm !important;
+    height: 88mm !important;
+    border: 0.3mm dashed #999999 !important;
+    border-radius: 0 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  @page {
+    size: letter portrait;
+    margin: 6mm;
   }
 }

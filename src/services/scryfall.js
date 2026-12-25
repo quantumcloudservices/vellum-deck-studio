@@ -1,20 +1,33 @@
-// Lightweight Scryfall API client with localStorage caching and resilient fallback.
+// Lightweight Scryfall API client with localStorage caching and daily (24h) price refresh.
 const CACHE_KEY = 'sigil_scryfall_cache_v1';
-const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const LAST_PRICES_SYNC_KEY = 'sigil_prices_updated_at_v1';
+export const PRICE_REFRESH_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
+
+export function loadLastPricesSyncedAt() {
+  try {
+    const raw = localStorage.getItem(LAST_PRICES_SYNC_KEY);
+    const ts = raw ? Number(raw) : 0;
+    return Number.isFinite(ts) && ts > 0 ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastPricesSyncedAt(ts = Date.now()) {
+  try {
+    localStorage.setItem(LAST_PRICES_SYNC_KEY, String(ts));
+  } catch {
+    // ignore storage quota errors
+  }
+  return ts;
+}
 
 export function loadScryfallCache() {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    const now = Date.now();
-    const fresh = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (v && v._ts && now - v._ts < CACHE_TTL_MS) {
-        fresh[k] = v;
-      }
-    }
-    return fresh;
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
@@ -216,43 +229,105 @@ export function getSuperType(typeLine = '') {
   return 'Other';
 }
 
-export async function hydrateCardsFromScryfall(names, existingCache = {}) {
+export async function hydrateCardsFromScryfall(
+  names,
+  existingCache = {},
+  { force = false, printPrefs = null } = {}
+) {
   const cache = { ...existingCache };
-  const missing = [...new Set(names)].filter((n) => !cache[n]?.imageNormal);
-  if (missing.length === 0) return cache;
+  const now = Date.now();
+  const toFetch = [...new Set(names)].filter((n) => {
+    const entry = cache[n];
+    if (force) return true;
+    if (!entry?.imageNormal) return true;
+    return !entry._ts || now - entry._ts >= PRICE_REFRESH_TTL_MS;
+  });
+  if (toFetch.length === 0) return cache;
 
   // Scryfall /cards/collection accepts up to 75 identifiers per POST
   const chunks = [];
-  for (let i = 0; i < missing.length; i += 70) {
-    chunks.push(missing.slice(i, i + 70));
+  for (let i = 0; i < toFetch.length; i += 70) {
+    chunks.push(toFetch.slice(i, i + 70));
   }
+
+  let updatedAny = false;
+  const fallbackNames = [];
 
   for (const chunk of chunks) {
     try {
+      const identifiers = chunk.map((name) => {
+        const pref = printPrefs?.[name];
+        if (pref?.set && pref?.collectorNumber) {
+          return {
+            set: String(pref.set).toLowerCase(),
+            collector_number: String(pref.collectorNumber),
+          };
+        }
+        return { name };
+      });
       const res = await fetch('https://api.scryfall.com/cards/collection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifiers: chunk.map((name) => ({ name })),
-        }),
+        body: JSON.stringify({ identifiers }),
       });
       if (!res.ok) continue;
       const json = await res.json();
       for (const card of json.data || []) {
         const normalized = normalizeScryfallCard(card);
         cache[card.name] = normalized;
+        updatedAny = true;
         // Also index front face name for MDFCs like Clearwater Pathway // Murkwater Pathway
         if (card.name.includes(' // ')) {
           const front = card.name.split(' // ')[0];
           cache[front] = { ...normalized, name: front };
         }
       }
+      // Track any set+collector_number misses so we can fall back by card name
+      for (const nf of json.not_found || []) {
+        if (nf.set && nf.collector_number) {
+          const matched = chunk.find(
+            (n) =>
+              printPrefs?.[n]?.set?.toLowerCase() === nf.set.toLowerCase() &&
+              String(printPrefs?.[n]?.collectorNumber) === String(nf.collector_number)
+          );
+          if (matched) fallbackNames.push(matched);
+        }
+      }
     } catch {
-      // Offline or blocked — keep graceful fallback
+      // Offline or blocked — keep last-known cached art & prices
     }
   }
 
-  saveScryfallCache(cache);
+  if (fallbackNames.length > 0) {
+    for (let i = 0; i < fallbackNames.length; i += 70) {
+      const chunk = fallbackNames.slice(i, i + 70);
+      try {
+        const res = await fetch('https://api.scryfall.com/cards/collection', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifiers: chunk.map((name) => ({ name })) }),
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        for (const card of json.data || []) {
+          const normalized = normalizeScryfallCard(card);
+          cache[card.name] = normalized;
+          updatedAny = true;
+          if (card.name.includes(' // ')) {
+            const front = card.name.split(' // ')[0];
+            cache[front] = { ...normalized, name: front };
+          }
+        }
+      } catch {
+        // ignore offline fallback errors
+      }
+    }
+  }
+
+  if (updatedAny) {
+    saveScryfallCache(cache);
+    saveLastPricesSyncedAt(Date.now());
+  }
   return cache;
 }
 

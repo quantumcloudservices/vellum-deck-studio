@@ -171,7 +171,7 @@ export function AccountView({
             <Flame className="w-3.5 h-3.5" />
             Vellum Deck Studio · Identity &amp; Vault
           </div>
-          <h1 className="text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
+          <h1 className="text-[26px] sm:text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
             Account &amp; Sync
           </h1>
           <p className="text-[14px] text-[var(--ink-secondary)] mt-1.5">

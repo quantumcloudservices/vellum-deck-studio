@@ -345,14 +345,14 @@ export function OverviewView({
   }, [collection]);
 
   return (
-    <div className="animate-view space-y-10 pb-12">
+    <div className="animate-view space-y-7 sm:space-y-10 pb-12">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4 border-b border-[var(--line)] pb-5 sm:pb-6">
         <div>
-          <h1 className="text-[32px] md:text-[38px] font-semibold tracking-[-0.03em] leading-[1.08] text-[var(--ink)]">
+          <h1 className="text-[26px] sm:text-[32px] md:text-[38px] font-semibold tracking-[-0.03em] leading-[1.08] text-[var(--ink)]">
             Vault Overview
           </h1>
-          <p className="text-[14px] text-[var(--ink-secondary)] mt-1.5 max-w-[60ch]">
+          <p className="text-[13.5px] sm:text-[14px] text-[var(--ink-secondary)] mt-1.5 max-w-[60ch]">
             Your binders, active decks, and missing singles in one quiet index.
           </p>
         </div>
@@ -375,38 +375,38 @@ export function OverviewView({
       </div>
 
       {/* Hairline KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--line)] pb-7 gap-y-6">
-        <div className="pr-6 lg:border-r border-[var(--line)]">
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--line)] pb-6 sm:pb-7 gap-x-4 gap-y-5 sm:gap-y-6">
+        <div className="pr-2 sm:pr-6 lg:border-r border-[var(--line)]">
           <div className="text-[12px] text-[var(--ink-muted)]">Vault Valuation</div>
-          <div className="font-mono-num text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
+          <div className="font-mono-num text-[22px] sm:text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
             {formatUSD(stats.totalValue)}
           </div>
-          <div className="text-[12px] text-[var(--positive)] mt-1 font-mono-num">
+          <div className="text-[11.5px] sm:text-[12px] text-[var(--positive)] mt-1 font-mono-num">
             {stats.uniquePrints} unique prints
           </div>
         </div>
-        <div className="lg:px-6 lg:border-r border-[var(--line)]">
+        <div className="pl-2 sm:pl-0 lg:px-6 lg:border-r border-[var(--line)]">
           <div className="text-[12px] text-[var(--ink-muted)]">Cards Cataloged</div>
-          <div className="font-mono-num text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
+          <div className="font-mono-num text-[22px] sm:text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
             {stats.totalCopies}
           </div>
-          <div className="text-[12px] text-[var(--ink-secondary)] mt-1 font-mono-num">
+          <div className="text-[11.5px] sm:text-[12px] text-[var(--ink-secondary)] mt-1 font-mono-num">
             {stats.foilCopies} foil copies
           </div>
         </div>
-        <div className="pr-6 lg:px-6 lg:border-r border-[var(--line)]">
+        <div className="pr-2 sm:pr-6 lg:px-6 lg:border-r border-[var(--line)]">
           <div className="text-[12px] text-[var(--ink-muted)]">Active Decks</div>
-          <div className="font-mono-num text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
+          <div className="font-mono-num text-[22px] sm:text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
             {decks.length}
           </div>
-          <div className="text-[12px] text-[var(--ink-secondary)] mt-1">
+          <div className="text-[11.5px] sm:text-[12px] text-[var(--ink-secondary)] mt-1">
             {[...new Set(decks.map((d) => d.format))].join(' · ') || 'Create your first deck'}
           </div>
         </div>
-        <div className="lg:pl-6 flex flex-col justify-between">
+        <div className="pl-2 sm:pl-0 lg:pl-6 flex flex-col justify-between">
           <div>
             <div className="text-[12px] text-[var(--ink-muted)]">Missing for Decks</div>
-            <div className="font-mono-num text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
+            <div className="font-mono-num text-[22px] sm:text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
               {totalMissingCount}
             </div>
           </div>

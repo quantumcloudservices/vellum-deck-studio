@@ -196,7 +196,7 @@ export function BuyListView({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-5">
         <div>
-          <h1 className="text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
+          <h1 className="text-[26px] sm:text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
             Buy List
           </h1>
           <p className="text-[14px] text-[var(--ink-secondary)] mt-1.5">
