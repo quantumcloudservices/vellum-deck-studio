@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -194,6 +194,8 @@ export function PlaytestView({
   onCacheCards,
   onInspectCard,
   activeAccountName = '',
+  appDarkMode = false,
+  onSetAppDarkMode,
   inCombatMode = false,
   onEnterCombat,
   onExit,
@@ -211,22 +213,17 @@ export function PlaytestView({
   );
   const [revealBotHand, setRevealBotHand] = useState(false);
 
-  // Ambient battleground theme ('light' | 'dark')
-  const [arenaTheme, setArenaTheme] = useState(() => {
+  // Single source of truth for Light/Dark across App, Lobby & Combat Mode
+  const arenaTheme = appDarkMode ? 'dark' : 'light';
+  const setArenaTheme = (next) => {
+    const clean = next === 'light' ? 'light' : 'dark';
+    onSetAppDarkMode?.(clean === 'dark');
     try {
-      const saved = localStorage.getItem('sigil_arena_theme');
-      return saved === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem('sigil_arena_theme', arenaTheme);
+      localStorage.setItem('sigil_arena_theme', clean);
     } catch {
       // ignore
     }
-  }, [arenaTheme]);
+  };
 
   // Combat Caster Voiceover toggle
   const [casterOn, setCasterOn] = useState(() => {
@@ -258,7 +255,16 @@ export function PlaytestView({
   const [pvpOpponent, setPvpOpponent] = useState(null);
   const [pvpOpponents, setPvpOpponents] = useState([]);
   const [targetOppId, setTargetOppId] = useState(null);
+  const [focusedOppId, setFocusedOppId] = useState(null); // which opponent mat is swapped to top
   const [extraBots, setExtraBots] = useState([]); // additional AI bots for 3P / 4P pods
+  const [botThinkingId, setBotThinkingId] = useState(null);
+  const [botThinkingName, setBotThinkingName] = useState('');
+  const botRunTokenRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      botRunTokenRef.current += 1;
+    };
+  }, []);
   const [activeMechanicCard, setActiveMechanicCard] = useState(null); // { item, card }
   const [attachPicker, setAttachPicker] = useState(null); // { sourceItem, sourceCard, attachKind, equipCost }
   const [librarySearch, setLibrarySearch] = useState(null); // { filter, sourceItem, lifeCost, sacrifices }
@@ -520,32 +526,55 @@ export function PlaytestView({
     return `${m}:${String(r).padStart(2, '0')}`;
   };
 
-  // Hydrate bot deck cards from Scryfall
+  // Hydrate bot deck & 3P/4P extra-bot cards from Scryfall
   useEffect(() => {
     if (mode !== 'bot' || !botDeck) return;
-    const names = [...new Set((botDeck.cards || []).map((c) => c.name))];
-    hydrateCardsFromScryfall(names, scryfallCache || {}).then((updated) => {
+    const names = new Set((botDeck.cards || []).map((c) => c.name));
+    for (const eb of extraBots) {
+      const st = eb.state || {};
+      for (const c of [
+        ...(st.library || []),
+        ...(st.hand || []),
+        ...(st.battlefield || []),
+        ...(st.commandZone || []),
+        ...(st.graveyard || []),
+        ...(st.exile || []),
+      ]) {
+        if (c?.name) names.add(c.name);
+      }
+    }
+    const missing = [...names].filter((n) => !scryfallCache?.[n]?.imageNormal);
+    if (!missing.length) return;
+    hydrateCardsFromScryfall(missing, scryfallCache || {}).then((updated) => {
       const resolved = Object.values(updated).filter((v) => v?.imageNormal);
       if (resolved.length) onCacheCards?.(resolved);
     });
-  }, [mode, botDeck?.id]);
+  }, [mode, botDeck?.id, extraBots.length]);
 
-  // Hydrate PvP opponent cards when they play new ones
+  // Hydrate ALL PvP opponents' cards (seats 2–4) when they play new ones
+  const pvpOppCardSig = pvpOpponents
+    .map((op) => `${op.playerId}:${op.updatedAt || 0}`)
+    .join('|');
   useEffect(() => {
-    if (mode !== 'pvp' || !pvpOpponent) return;
-    const names = [
-      ...(pvpOpponent.battlefield || []),
-      ...(pvpOpponent.graveyard || []),
-      ...(pvpOpponent.exile || []),
-      ...(pvpOpponent.commandZone || []),
-    ].map((c) => c.name);
+    if (mode !== 'pvp' || !pvpOpponents.length) return;
+    const names = [];
+    for (const op of pvpOpponents) {
+      for (const c of [
+        ...(op.battlefield || []),
+        ...(op.graveyard || []),
+        ...(op.exile || []),
+        ...(op.commandZone || []),
+      ]) {
+        if (c?.name) names.push(c.name);
+      }
+    }
     const missing = [...new Set(names)].filter((n) => !scryfallCache?.[n]?.imageNormal);
     if (!missing.length) return;
     hydrateCardsFromScryfall(missing, scryfallCache || {}).then((updated) => {
       const resolved = Object.values(updated).filter((v) => v?.imageNormal);
       if (resolved.length) onCacheCards?.(resolved);
     });
-  }, [mode, pvpOpponent?.updatedAt]);
+  }, [mode, pvpOppCardSig]);
 
   // Push local player state to PvP room whenever anything changes
   useEffect(() => {
@@ -729,8 +758,12 @@ export function PlaytestView({
         state: st,
       });
     }
+    botRunTokenRef.current += 1;
+    setBotThinkingId(null);
+    setBotThinkingName('');
     setExtraBots(extras);
     setTargetOppId(null);
+    setFocusedOppId(null);
     setActiveMechanicCard(null);
     setAttachPicker(null);
     setLibrarySearch(null);
@@ -804,24 +837,99 @@ export function PlaytestView({
     startNewGame(deck, 0, bDeck);
   }, [deck?.id]);
 
-  // Unified opponent view object (works identically for Bot and PvP!)
-  const oppState = mode === 'pvp' && pvpOpponent ? pvpOpponent : bot;
-  const oppIsCommander =
+  // Unified list of ALL opponents in the pod (primary + extras in 3P/4P)
+  const allOpponents = useMemo(() => {
+    if (mode === 'pvp') {
+      return pvpOpponents.map((op) => ({
+        id: op.playerId,
+        shortName: op.playerName || 'Opponent',
+        fullLabel: `${op.playerName || 'Opponent'} · ${op.deckName || 'Deck'}`,
+        state: op,
+        colors: op.deckColors || [],
+        handCount: op.handCount ?? 0,
+        isCommander: Boolean(op.commandZone?.length || op.deckFormat === 'Commander'),
+        isExtraBot: false,
+      }));
+    }
+    if (mode === 'bot') {
+      const list = [
+        {
+          id: botDeck.id,
+          shortName: botDeck.name.replace(' (Bot)', '').replace(' (Bot Cmdr)', ''),
+          fullLabel: botDeck.name,
+          state: bot,
+          colors: botDeck?.colors || [],
+          handCount: bot.hand.length,
+          isCommander: Boolean(
+            botDeck?.format === 'Commander' ||
+              bot.commandZone.length > 0 ||
+              botDeck?.cards?.some((c) => c.board === 'commander')
+          ),
+          isExtraBot: false,
+        },
+        ...extraBots.map((eb) => ({
+          id: eb.id,
+          shortName: eb.name.replace(' (Bot)', '').replace(' (Bot Cmdr)', ''),
+          fullLabel: eb.name,
+          state: eb.state,
+          colors: eb.colors || [],
+          handCount: eb.state.hand.length,
+          isCommander: true,
+          isExtraBot: true,
+        })),
+      ];
+      return list;
+    }
+    return [];
+  }, [mode, pvpOpponents, botDeck, bot, extraBots]);
+
+  // Which opponent currently holds the active turn (used to glow their mini-playmat!)
+  const activeTurnOppId =
     mode === 'pvp'
-      ? Boolean(pvpOpponent?.commandZone?.length || pvpOpponent?.deckFormat === 'Commander')
-      : Boolean(
-          botDeck?.format === 'Commander' ||
-            bot.commandZone.length > 0 ||
-            botDeck?.cards?.some((c) => c.board === 'commander')
-        );
-  const oppHandCount =
-    mode === 'pvp' ? pvpOpponent?.handCount ?? 0 : bot.hand.length;
-  const oppLabel =
-    mode === 'pvp'
-      ? pvpOpponent
-        ? `${pvpOpponent.playerName} · ${pvpOpponent.deckName}`
-        : `Waiting in ${sessionId || 'Session'}…`
-      : `${botDeck.name}`;
+      ? pvpGame?.activePlayerId && pvpGame.activePlayerId !== localPlayerId
+        ? pvpGame.activePlayerId
+        : null
+      : mode === 'bot'
+      ? botThinkingId || (turnOwner === 'bot' ? botDeck.id : null)
+      : null;
+
+  const focusedOpp = useMemo(() => {
+    if (!allOpponents.length) return null;
+    return (
+      allOpponents.find((o) => o.id === focusedOppId) ||
+      (activeTurnOppId ? allOpponents.find((o) => o.id === activeTurnOppId) : null) ||
+      allOpponents[0]
+    );
+  }, [allOpponents, focusedOppId, activeTurnOppId]);
+
+  const activeTurnOppObj = activeTurnOppId
+    ? allOpponents.find((o) => o.id === activeTurnOppId) || null
+    : null;
+  const isViewingNonTurnOpp = Boolean(
+    activeTurnOppObj && focusedOpp && focusedOpp.id !== activeTurnOppObj.id
+  );
+
+  // Unified opponent view object (swappable across all 2–4 pod opponents!)
+  const oppState = focusedOpp?.state || (mode === 'pvp' && pvpOpponent ? pvpOpponent : bot);
+  const oppIsCommander = focusedOpp
+    ? focusedOpp.isCommander
+    : mode === 'pvp'
+    ? Boolean(pvpOpponent?.commandZone?.length || pvpOpponent?.deckFormat === 'Commander')
+    : Boolean(
+        botDeck?.format === 'Commander' ||
+          bot.commandZone.length > 0 ||
+          botDeck?.cards?.some((c) => c.board === 'commander')
+      );
+  const oppHandCount = focusedOpp
+    ? focusedOpp.handCount
+    : mode === 'pvp'
+    ? pvpOpponent?.handCount ?? 0
+    : bot.hand.length;
+  const oppLabel = focusedOpp
+    ? focusedOpp.fullLabel
+    : mode === 'pvp'
+    ? `Waiting in ${sessionId || 'Session'}…`
+    : botDeck.name;
 
   // Battlefield extra-draw modifiers (Phyrexian Arena, Howling Mine, Font of Mythos, etc.)
   const extraDrawInfo = useMemo(
@@ -2083,7 +2191,18 @@ export function PlaytestView({
         }
       }
     }
-    const setter = side === 'bot' ? setBot : setPlayer;
+    const viewingExtraBotId =
+      side === 'bot' && focusedOpp?.isExtraBot ? focusedOpp.id : null;
+    const setter = viewingExtraBotId
+      ? (updater) =>
+          setExtraBots((prevExtras) =>
+            prevExtras.map((eb) =>
+              eb.id === viewingExtraBotId ? { ...eb, state: updater(eb.state) } : eb
+            )
+          )
+      : side === 'bot'
+      ? setBot
+      : setPlayer;
     setter((prev) => {
       let src = prev[fromZone].filter((c) => c.uid !== item.uid);
       let extraGrave = [];
@@ -2382,7 +2501,21 @@ export function PlaytestView({
       setRuleAlert('Resolve the bot’s attack first (No Blocks or Resolve Combat).');
       return;
     }
+    if (botThinkingId) return;
     runEndStepAltCostCleanup();
+
+    const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const runToken = ++botRunTokenRef.current;
+    const isCancelled = () => botRunTokenRef.current !== runToken;
+    const primaryShort = (botDeck?.name || 'Bot').replace(/\s*\(Bot.*\)/i, '');
+
+    setTurnOwner('bot');
+    setTurnStage('main1');
+    setManaPool({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
+    setBotThinkingId(botDeck.id);
+    setBotThinkingName(primaryShort);
+    await waitMs(820);
+    if (isCancelled()) return;
 
     const botRes = runBotMainPhase({
       botState: bot,
@@ -2394,27 +2527,6 @@ export function PlaytestView({
     });
 
     setBot((prev) => ({ ...botRes.nextBotState, exile: botRes.nextBotState.exile || prev.exile }));
-
-    // Run turns for any extra bots in 3P / 4P pods
-    if (extraBots.length > 0) {
-      setExtraBots((prevExtras) =>
-        prevExtras.map((eb) => {
-          const r = runBotMainPhase({
-            botState: eb.state,
-            playerBattlefield: player.battlefield,
-            getCard,
-            turn,
-            botColors: eb.colors,
-            bracket: botBracket,
-          });
-          appendLog(
-            r.log.map((l) => `[${eb.name.replace(' (Bot)', '').replace(' (Bot Cmdr)', '')}] ${l}`),
-            turn
-          );
-          return { ...eb, state: r.nextBotState };
-        })
-      );
-    }
     if (botRes.playerRemoved.length || botRes.burnDamage > 0) {
       setPlayer((prev) => {
         const remIds = new Set(botRes.playerRemoved.map((c) => c.uid));
@@ -2439,6 +2551,41 @@ export function PlaytestView({
       });
     }
     appendLog(botRes.log, turn);
+
+    // Run each extra bot sequentially with a brief thinking pause so their pod cards glow in order
+    if (extraBots.length > 0) {
+      await waitMs(280);
+      if (isCancelled()) return;
+      for (const ebSnapshot of extraBots) {
+        const ebShort = ebSnapshot.name.replace(' (Bot)', '').replace(' (Bot Cmdr)', '');
+        setBotThinkingId(ebSnapshot.id);
+        setBotThinkingName(ebShort);
+        await waitMs(700);
+        if (isCancelled()) return;
+        const r = runBotMainPhase({
+          botState: ebSnapshot.state,
+          playerBattlefield: player.battlefield,
+          getCard,
+          turn,
+          botColors: ebSnapshot.colors,
+          bracket: botBracket,
+        });
+        appendLog(
+          r.log.map((l) => `[${ebShort}] ${l}`),
+          turn
+        );
+        setExtraBots((prevExtras) =>
+          prevExtras.map((eb) =>
+            eb.id === ebSnapshot.id ? { ...eb, state: r.nextBotState } : eb
+          )
+        );
+        await waitMs(260);
+        if (isCancelled()) return;
+      }
+    }
+
+    setBotThinkingId(null);
+    setBotThinkingName('');
 
     if (botRes.attackers.length > 0) {
       setTurnOwner('bot');
@@ -3474,9 +3621,9 @@ export function PlaytestView({
   const oppMatTheme = useMemo(
     () =>
       getPlaymatTheme(
-        mode === 'pvp' ? pvpOpponent?.deckColors || [] : botDeck?.colors || []
+        focusedOpp?.colors || (mode === 'pvp' ? pvpOpponent?.deckColors || [] : botDeck?.colors || [])
       ),
-    [mode, pvpOpponent?.deckColors, botDeck?.colors]
+    [focusedOpp?.colors, mode, pvpOpponent?.deckColors, botDeck?.colors]
   );
 
   const gameOver =
@@ -3859,7 +4006,7 @@ export function PlaytestView({
                 <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--line)]">
                   <div className="text-[10px] font-mono-num uppercase text-[var(--ink-muted)]">Arena Style</div>
                   <div className="font-semibold text-[var(--ink)] mt-0.5">
-                    {preBattle.rules?.arenaTheme === 'light' ? 'Light Mat' : 'Elder Dark'}
+                    {preBattle.rules?.arenaTheme === 'light' ? 'Light Mat' : 'Matte Charcoal'}
                   </div>
                 </div>
               </div>
@@ -4322,7 +4469,7 @@ export function PlaytestView({
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     ['light', Sun, 'Light Mat', 'Crisp daylight drafting grid'],
-                    ['dark', Moon, 'Elder Dark', 'Obsidian void & tarnished relic gold'],
+                    ['dark', Moon, 'Matte Charcoal', 'Soft graphite & frosted silver'],
                   ].map(([id, Icon, label, desc]) => {
                     const active = arenaTheme === id;
                     return (
@@ -4810,61 +4957,141 @@ export function PlaytestView({
         )}
 
         <div className="flex-1 min-w-0 min-h-0 flex flex-col playmat-surface">
-          {/* Multi-player Pod Strip (inline — never overlaps Opponent Header!) */}
-          {mode !== 'solo' &&
-            ((mode === 'bot' && extraBots.length > 0) || (mode === 'pvp' && pvpOpponents.length > 1)) && (
-              <div className="shrink-0 flex flex-wrap items-center justify-center gap-2 px-3 pt-1.5 pb-1 border-b border-[var(--line)]/50">
-                <span className="font-mono-num text-[9.5px] uppercase tracking-[0.08em] text-[var(--ink-muted)] mr-1">
-                  Other Pods
-                </span>
-                {(mode === 'bot'
-                  ? extraBots.map((eb) => ({
-                      id: eb.id,
-                      name: eb.name.replace(' (Bot)', '').replace(' (Bot Cmdr)', ''),
-                      life: eb.state.life,
-                      handCount: eb.state.hand.length,
-                      lands: eb.state.battlefield.filter((c) => c.isLand).length,
-                      creatures: eb.state.battlefield.filter((c) => !c.isLand).length,
-                    }))
-                  : pvpOpponents.slice(1).map((op) => ({
-                      id: op.playerId,
-                      name: op.playerName,
-                      life: op.life,
-                      handCount: op.handCount || 0,
-                      lands: (op.battlefield || []).filter((c) => c.isLand).length,
-                      creatures: (op.battlefield || []).filter((c) => !c.isLand).length,
-                    }))
-                ).map((pod) => {
-                  const targeted = targetOppId === pod.id;
-                  return (
-                    <button
-                      key={pod.id}
-                      type="button"
-                      onClick={() => setTargetOppId(targeted ? null : pod.id)}
-                      className={`flex items-center gap-2 px-2.5 py-0.5 rounded-full border text-[10.5px] font-mono-num cursor-pointer transition-all ${
-                        targeted
-                          ? 'bg-[#b43c2c] text-white border-[#b43c2c]'
-                          : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--line-strong)] hover:border-[var(--ink)]'
-                      }`}
-                    >
-                      <span className="font-semibold font-sans truncate max-w-[110px]">{pod.name}</span>
-                      <span>HP {pod.life}</span>
-                      <span className="opacity-70">H{pod.handCount} · L{pod.lands} · C{pod.creatures}</span>
-                      {targeted && <span className="text-[9px] uppercase font-semibold">Target</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          {/* === OPPONENT POD MINI-PLAYMAT SWITCHER (3P / 4P pods) === */}
+          {mode !== 'solo' && allOpponents.length > 1 && (
+            <div className="shrink-0 flex items-center gap-2 px-3 sm:px-5 py-1 border-b border-[var(--line)]/65 overflow-x-auto no-scrollbar">
+              <span className="font-mono-num text-[9px] uppercase tracking-[0.12em] text-[var(--ink-muted)] shrink-0 mr-0.5">
+                Pod ({allOpponents.length + 1}P)
+              </span>
+              {allOpponents.map((pod) => {
+                const isFocused = focusedOpp?.id === pod.id;
+                const isOnTurn = activeTurnOppId === pod.id;
+                const isTargeted = targetOppId === pod.id;
+                const podBf = pod.state?.battlefield || [];
+                const podLands = podBf.filter((c) => isItemLand(c));
+                const podCreatures = podBf.filter(
+                  (c) => !isItemLand(c) && classifyBattlefieldZone(c, getCard(c.name)) === 'top'
+                );
+                const podOther = podBf.filter(
+                  (c) => !isItemLand(c) && classifyBattlefieldZone(c, getCard(c.name)) !== 'top'
+                );
+                const cmdrCard = pod.state?.commandZone?.[0] || podCreatures.find((c) => c.fromCmdr) || null;
+                const miniMat = getPlaymatTheme(pod.colors);
+                return (
+                  <button
+                    key={pod.id}
+                    type="button"
+                    onClick={() => {
+                      setFocusedOppId(pod.id);
+                      setTargetOppId(pod.id);
+                    }}
+                    title={`Click to swap ${pod.shortName}'s playmat into the top opponent view`}
+                    className={`relative shrink-0 w-[166px] sm:w-[190px] rounded-xl border px-2 py-1.5 text-left cursor-pointer transition-all ${
+                      isOnTurn
+                        ? 'pod-card-on-turn bg-[var(--surface)]'
+                        : isFocused
+                        ? 'border-[var(--ink)] bg-[var(--accent-soft)] ring-1 ring-[var(--ink)]/35'
+                        : 'border-[var(--line-strong)] bg-[var(--surface)]/80 hover:border-[var(--ink)]/70'
+                    }`}
+                    style={{
+                      backgroundImage: `radial-gradient(ellipse 80% 70% at 80% 75%, ${miniMat.c1}, transparent 75%)`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 mb-1">
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        {mode === 'pvp' ? (
+                          <Wifi className="w-2.5 h-2.5 text-[var(--positive)] shrink-0" />
+                        ) : (
+                          <Bot className="w-2.5 h-2.5 text-[var(--ink-muted)] shrink-0" />
+                        )}
+                        <span className="text-[11px] font-semibold text-[var(--ink)] truncate">
+                          {pod.shortName}
+                        </span>
+                      </span>
+                      <span className="font-mono-num text-[10.5px] font-bold text-[var(--ink)] shrink-0">
+                        {pod.state?.life ?? 40}
+                      </span>
+                    </div>
+
+                    {/* Mini playmat snapshot preview */}
+                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-dashed border-[var(--line-strong)]/60 bg-[var(--bg)]/55 px-1.5 py-1 min-h-[34px]">
+                      <div className="flex items-center gap-1 min-w-0 overflow-hidden">
+                        {cmdrCard && (
+                          <div className="w-[18px] h-[25px] rounded-[2px] overflow-hidden border border-[#d8a962]/70 shrink-0">
+                            <CardArtwork card={getCard(cmdrCard.name)} variant="thumb" className="w-full h-full" />
+                          </div>
+                        )}
+                        {podCreatures.slice(0, cmdrCard ? 2 : 3).map((c) => (
+                          <div key={c.uid} className="w-[16px] h-[22px] rounded-[2px] overflow-hidden border border-[var(--line-strong)] shrink-0 opacity-90">
+                            <CardArtwork card={getCard(c.name)} variant="thumb" className="w-full h-full" />
+                          </div>
+                        ))}
+                        {!cmdrCard && podCreatures.length === 0 && (
+                          <span className="font-mono-num text-[8px] text-[var(--ink-muted)]/75">
+                            Empty mat
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono-num text-[8.5px] text-[var(--ink-secondary)] shrink-0 text-right leading-tight">
+                        H{pod.handCount} · L{podLands.length}
+                        <br />
+                        C{podCreatures.length} · P{podOther.length}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 mt-1">
+                      <span className="inline-flex items-center gap-1">
+                        {isOnTurn && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#10b981] text-[#052e16] font-mono-num text-[7.5px] font-bold uppercase tracking-[0.06em]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#052e16] animate-pulse" />
+                            {botThinkingId === pod.id ? 'Thinking…' : 'On Turn'}
+                          </span>
+                        )}
+                        {isFocused && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[var(--ink)] text-[var(--bg)] font-mono-num text-[7.5px] font-bold uppercase tracking-[0.05em]">
+                            Viewing
+                          </span>
+                        )}
+                      </span>
+                      {isTargeted && !isFocused && (
+                        <span className="font-mono-num text-[7.5px] font-bold uppercase text-[#cf6d66]">
+                          Target
+                        </span>
+                      )}
+                      {!isFocused && !isOnTurn && (
+                        <span className="font-mono-num text-[7.5px] text-[var(--ink-muted)]">
+                          Tap to swap
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* === OPPONENT HALF (BOT or LIVE PVP) === */}
           {mode !== 'solo' && (
-            <section className="flex-1 min-h-0 flex flex-col px-3 sm:px-5 pt-2 pb-1.5">
+            <section className="flex-[1.2] min-h-[214px] flex flex-col px-3 sm:px-5 pt-1 pb-1">
               {/* Simulated Opponent Hand Fan */}
-              <div className="shrink-0 flex items-center justify-center gap-2 pb-1.5">
+              <div className="shrink-0 flex flex-wrap items-center justify-center gap-2 pb-1.5">
+                {isViewingNonTurnOpp && activeTurnOppObj && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFocusedOppId(activeTurnOppObj.id);
+                      setTargetOppId(activeTurnOppObj.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#34d399] bg-[#10b981]/18 text-[#6ee7b7] font-mono-num text-[9.5px] font-semibold cursor-pointer"
+                    title="Jump back to the opponent whose turn it is"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#34d399] animate-pulse" />
+                    {activeTurnOppObj.shortName} is on turn · View
+                  </button>
+                )}
                 <div className="flex items-center gap-1.5 mr-1">
                   {mode === 'pvp' ? (
-                    <Wifi className={`w-3.5 h-3.5 ${pvpOpponent ? 'text-[var(--positive)]' : 'text-[var(--warning)]'}`} />
+                    <Wifi className={`w-3.5 h-3.5 ${focusedOpp || pvpOpponent ? 'text-[var(--positive)]' : 'text-[var(--warning)]'}`} />
                   ) : (
                     <Bot className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
                   )}
@@ -4883,7 +5110,7 @@ export function PlaytestView({
 
                 <div className="flex items-center -space-x-3">
                   {Array.from({ length: oppHandCount }).map((_, idx) => {
-                    const cardItem = mode === 'bot' ? bot.hand[idx] : null;
+                    const cardItem = mode === 'bot' ? (focusedOpp?.state?.hand || bot.hand)[idx] : null;
                     return mode === 'bot' && revealBotHand && cardItem ? (
                       <div
                         key={cardItem.uid}
@@ -4923,12 +5150,21 @@ export function PlaytestView({
                 <span className="pointer-events-none select-none absolute top-1.5 right-[130px] font-mono-num text-[7.5px] uppercase tracking-[0.2em] text-[var(--ink-muted)]/45 z-[1]">
                   {oppMatTheme.name} · Opponent Mat
                 </span>
-                {oppEnchantments.length > 0 && (
-                  <div className="relative z-[1] flex flex-col items-center gap-1.5 w-[56px] sm:w-[78px] lg:w-[92px] xl:w-[104px] shrink-0 pr-1.5 sm:pr-2 border-r border-[var(--line)]/70 overflow-y-auto no-scrollbar py-0.5">
-                    <span className="font-mono-num text-[7.5px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/75 shrink-0">
-                      Enchantments ({oppEnchantments.length})
+                {/* Enchantments Guide Box (proportional side zone, always visible on sm+) */}
+                <div
+                  className={`relative z-[1] ${
+                    oppEnchantments.length > 0 ? 'flex' : 'hidden sm:flex'
+                  } flex-col items-center gap-1 w-[92px] sm:w-[106px] lg:w-[118px] 2xl:w-[138px] shrink-0 rounded-lg border border-dashed border-[var(--line-strong)]/40 bg-[var(--bg)]/22 px-1.5 py-1 overflow-y-auto no-scrollbar`}
+                >
+                  <span className="font-mono-num text-[8px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/85 shrink-0 text-center leading-tight">
+                    Enchantments ({oppEnchantments.length})
+                  </span>
+                  {oppEnchantments.length === 0 ? (
+                    <span className="flex-1 flex items-center justify-center text-[8.5px] font-mono-num text-[var(--ink-muted)]/48 text-center leading-snug px-1">
+                      Auras · Sagas · Global
                     </span>
-                    {oppEnchantments.map((item) => {
+                  ) : (
+                    oppEnchantments.map((item) => {
                       const card = getCard(item.name);
                       return (
                         <div
@@ -4936,7 +5172,7 @@ export function PlaytestView({
                           onMouseEnter={(e) => showHover(e, item.name)}
                           onMouseMove={moveHover}
                           onMouseLeave={hideHover}
-                          className={`group relative w-full max-w-[82px] aspect-[63/88] rounded-[6px] overflow-hidden shrink-0 cursor-pointer border border-[#7b5ea7]/45 transition-all duration-150 hover:scale-[1.08] hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
+                          className={`group relative w-full max-w-[92px] aspect-[63/88] rounded-[6px] overflow-hidden shrink-0 cursor-pointer border border-[#7b5ea7]/45 transition-all duration-150 hover:scale-[1.08] hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
                             item.phasedOut ? 'opacity-30 grayscale border-dashed border-[#6f8fa8]' : ''
                           }`}
                           style={{ boxShadow: 'var(--shadow-card)' }}
@@ -4957,18 +5193,23 @@ export function PlaytestView({
                           )}
                         </div>
                       );
-                    })}
-                  </div>
-                )}
+                    })
+                  )}
+                </div>
 
-                <div className="relative z-[1] flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-                  {/* Opponent Lands Row */}
-                  <div className="flex items-center gap-1.5 min-h-[44px] overflow-x-auto no-scrollbar">
-                    <span className="font-mono-num text-[9px] uppercase tracking-[0.08em] text-[var(--ink-muted)] w-11 shrink-0">
-                      Lands ({oppLands.length})
+                <div className="relative z-[1] flex-1 min-w-0 min-h-0 flex flex-col gap-1 overflow-y-auto no-scrollbar">
+                  {/* Opponent Back Row: Lands (~25%) */}
+                  <div className="flex-1 min-h-[76px] xl:min-h-[88px] flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/38 bg-[var(--bg)]/18 px-2 py-1">
+                    <span className="font-mono-num text-[8px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/85 w-[64px] shrink-0 leading-tight">
+                      Lands
+                      <span className="block text-[9.5px] font-semibold text-[var(--ink-secondary)]">
+                        {oppLands.length}
+                      </span>
                     </span>
                     {oppLands.length === 0 ? (
-                      <span className="text-[11px] text-[var(--ink-muted)] opacity-60">—</span>
+                      <span className="text-[9.5px] font-mono-num text-[var(--ink-muted)]/42">
+                        Mana sources
+                      </span>
                     ) : (
                       oppLands.map((l) => (
                         <div
@@ -4976,8 +5217,8 @@ export function PlaytestView({
                           onMouseEnter={(e) => showHover(e, l.name)}
                           onMouseMove={moveHover}
                           onMouseLeave={hideHover}
-                          className={`w-[44px] xl:w-[54px] aspect-[63/88] rounded-[5px] overflow-hidden border border-[var(--line-strong)] shrink-0 transition-all duration-150 hover:scale-110 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/85 cursor-pointer ${
-                            l.tapped ? 'rotate-90 mx-2 opacity-65 hover:opacity-100' : ''
+                          className={`w-[50px] xl:w-[60px] aspect-[63/88] rounded-[6px] overflow-hidden border border-[var(--line-strong)] shrink-0 transition-all duration-150 hover:scale-110 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/85 cursor-pointer ${
+                            l.tapped ? 'rotate-90 mx-2.5 opacity-65 hover:opacity-100' : ''
                           }`}
                         >
                           <CardArtwork card={getCard(l.name)} variant="thumb" className="w-full h-full" />
@@ -4986,13 +5227,24 @@ export function PlaytestView({
                     )}
                   </div>
 
-                  {/* Opponent Middle Row: Artifacts / Non-Creatures / Instants / Sorceries */}
-                  {oppMiddle.length > 0 && (
-                    <div className="relative flex items-center gap-2.5 min-h-[60px] overflow-x-auto no-scrollbar py-1 pt-3.5 border-y border-[var(--line)]/35">
-                      <span className="pointer-events-none select-none absolute top-0.5 left-0 font-mono-num text-[7px] uppercase tracking-[0.14em] text-[var(--ink-muted)]/55">
-                        Artifacts · Spells ({oppMiddle.length})
+                  {/* Opponent Support Row: Artifacts · Spells · Tokens (~25%) */}
+                  <div
+                    className={`relative flex-1 ${
+                      oppMiddle.length > 0 ? 'flex min-h-[76px] xl:min-h-[88px]' : 'hidden sm:flex min-h-[48px]'
+                    } items-center gap-2 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/38 bg-[var(--bg)]/18 px-2 py-1`}
+                  >
+                    <span className="font-mono-num text-[7.5px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/85 w-[96px] shrink-0 leading-tight">
+                      Artifacts · Spells · Tokens
+                      <span className="block text-[9.5px] font-semibold text-[var(--ink-secondary)]">
+                        {oppMiddle.length}
                       </span>
-                      {oppMiddle.map((item) => {
+                    </span>
+                    {oppMiddle.length === 0 ? (
+                      <span className="text-[9.5px] font-mono-num text-[var(--ink-muted)]/42 truncate">
+                        Rocks, equipment, resolved spells & non-creature tokens
+                      </span>
+                    ) : (
+                      oppMiddle.map((item) => {
                         const card = getCard(item.name);
                         return (
                           <div
@@ -5000,8 +5252,8 @@ export function PlaytestView({
                             onMouseEnter={(e) => showHover(e, item.name)}
                             onMouseMove={moveHover}
                             onMouseLeave={hideHover}
-                            className={`group relative h-[64px] xl:h-[78px] aspect-[63/88] rounded-[6px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
-                              item.tapped ? 'rotate-90 mx-3 opacity-70 hover:opacity-100' : 'hover:scale-[1.1]'
+                            className={`group relative h-[66px] lg:h-[74px] 2xl:h-[88px] aspect-[63/88] rounded-[6px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
+                              item.tapped ? 'rotate-90 mx-2.5 opacity-70 hover:opacity-100' : 'hover:scale-[1.1]'
                             } ${item.phasedOut ? 'opacity-30 grayscale border border-dashed border-[#6f8fa8]' : ''}`}
                             style={{ boxShadow: 'var(--shadow-card)' }}
                           >
@@ -5021,23 +5273,23 @@ export function PlaytestView({
                             )}
                           </div>
                         );
-                      })}
-                    </div>
-                  )}
+                      })
+                    )}
+                  </div>
 
-                  {/* Opponent Frontline (facing player): Creatures, Planeswalkers & Commander */}
-                  <div className="relative z-[1] flex-1 min-h-0 flex items-center gap-3 overflow-x-auto no-scrollbar py-1 pt-3.5">
-                    <span className="pointer-events-none select-none absolute top-0 left-0 font-mono-num text-[7.5px] uppercase tracking-[0.16em] text-[var(--ink-muted)]/55">
+                  {/* Opponent Frontline: Creatures · Planeswalkers · Commander (~50%) */}
+                  <div className="relative z-[1] flex-[2] min-h-[112px] lg:min-h-[124px] 2xl:min-h-[144px] flex items-center gap-2.5 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/42 bg-[var(--bg)]/22 px-2 py-1 pt-3.5">
+                    <span className="pointer-events-none select-none absolute top-0.5 left-2 font-mono-num text-[7.5px] uppercase tracking-[0.14em] text-[var(--ink-muted)]/85">
                       Creatures · Planeswalkers · Commander ({oppFrontline.length})
                     </span>
                     {oppNonlands.length === 0 ? (
-                      <div className="w-full text-center text-[11.5px] text-[var(--ink-muted)] opacity-65">
+                      <div className="w-full text-center text-[11px] text-[var(--ink-muted)] opacity-60">
                         {mode === 'pvp' && !pvpOpponent
                           ? `Share session ID "${sessionId || '—'}" so your opponent can join`
-                          : 'Opponent battlefield empty'}
+                          : 'Creatures & planeswalkers enter here'}
                       </div>
                     ) : oppFrontline.length === 0 ? (
-                      <div className="w-full text-center text-[10.5px] font-mono-num uppercase tracking-[0.08em] text-[var(--ink-muted)] opacity-45">
+                      <div className="w-full text-center text-[10px] font-mono-num uppercase tracking-[0.08em] text-[var(--ink-muted)] opacity-45">
                         No creatures or planeswalkers
                       </div>
                     ) : (
@@ -5057,7 +5309,7 @@ export function PlaytestView({
                             onMouseEnter={(e) => showHover(e, item.name)}
                             onMouseMove={moveHover}
                             onMouseLeave={hideHover}
-                            className={`group relative h-full max-h-[144px] xl:max-h-[172px] aspect-[63/88] rounded-[8px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
+                            className={`group relative h-[96px] lg:h-[108px] 2xl:h-[130px] aspect-[63/88] rounded-[7px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:z-20 hover:ring-2 hover:ring-[#e0d2b5]/90 ${
                               item.tapped && !isAtk
                                 ? 'rotate-90 mx-4 opacity-75 hover:opacity-100 hover:scale-[1.06]'
                                 : 'hover:scale-[1.07] hover:-translate-y-1'
@@ -5143,7 +5395,11 @@ export function PlaytestView({
                 mode === 'pvp'
                   ? (pvpOpponent?.playerName || 'Opponent').toUpperCase()
                   : (botDeck?.name || 'Bot').replace(/\s*\(Bot.*\)/i, '').toUpperCase();
-              const ownerLabel = isYourTurn ? 'YOUR TURN' : `${oppShortName}'S TURN`;
+              const ownerLabel = botThinkingId
+                ? `${botThinkingName.toUpperCase()} IS THINKING…`
+                : isYourTurn
+                ? 'YOUR TURN'
+                : `${oppShortName}'S TURN`;
               const activeStage =
                 phase === 'declare_attack' || phase === 'declare_block' ? 'combat' : turnStage;
               const STAGES = [
@@ -5538,11 +5794,13 @@ export function PlaytestView({
 
               <button
                 onClick={handleEndTurn}
-                disabled={phase === 'declare_block' || (mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId)}
-                className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11.5px] font-medium hover:opacity-90 disabled:opacity-40 cursor-pointer"
-                title={mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId ? `Waiting for ${pvpOpponent?.playerName || 'opponent'}'s turn` : 'Pass turn'}
+                disabled={Boolean(botThinkingId) || phase === 'declare_block' || (mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId)}
+                className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11.5px] font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                title={botThinkingId ? `${botThinkingName} is taking its turn…` : mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId ? `Waiting for ${pvpOpponent?.playerName || 'opponent'}'s turn` : 'Pass turn'}
               >
-                {mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId
+                {botThinkingId
+                  ? 'Thinking…'
+                  : mode === 'pvp' && pvpGame && pvpGame.activePlayerId !== localPlayerId
                   ? 'Waiting…'
                   : mode === 'bot' || mode === 'pvp'
                   ? 'End Turn'
@@ -5810,53 +6068,76 @@ export function PlaytestView({
 
               return (
                 <>
-                  {/* Left Side Rail: Unattached Enchantments */}
-                  {playerEnchantments.length > 0 && (
-                    <div className="relative z-[1] flex flex-col items-center gap-1.5 w-[58px] sm:w-[86px] lg:w-[98px] xl:w-[110px] shrink-0 pr-1.5 sm:pr-2 border-r border-[var(--line)]/70 overflow-y-auto no-scrollbar py-0.5">
-                      <span className="font-mono-num text-[7.5px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/75 shrink-0 text-center leading-tight">
-                        Enchantments ({playerEnchantments.length})
+                  {/* Left Side Rail: Unattached Enchantments (proportional side zone, always visible on sm+) */}
+                  <div
+                    className={`relative z-[1] ${
+                      playerEnchantments.length > 0 ? 'flex' : 'hidden sm:flex'
+                    } flex-col items-center gap-1 w-[92px] sm:w-[106px] lg:w-[118px] 2xl:w-[138px] shrink-0 rounded-lg border border-dashed border-[var(--line-strong)]/40 bg-[var(--bg)]/22 px-1.5 py-1 overflow-y-auto no-scrollbar`}
+                  >
+                    <span className="font-mono-num text-[8px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/85 shrink-0 text-center leading-tight">
+                      Enchantments ({playerEnchantments.length})
+                    </span>
+                    {playerEnchantments.length === 0 ? (
+                      <span className="flex-1 flex items-center justify-center text-[8.5px] font-mono-num text-[var(--ink-muted)]/48 text-center leading-snug px-1">
+                        Auras · Sagas · Global
                       </span>
-                      {playerEnchantments.map((item) => renderPlayerCard(item, 'w-full max-w-[88px]'))}
-                    </div>
-                  )}
+                    ) : (
+                      playerEnchantments.map((item) => renderPlayerCard(item, 'w-full max-w-[92px]'))
+                    )}
+                  </div>
 
-                  <div className="relative z-[1] flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-                    {/* Top Row (Frontline): Creatures, Planeswalkers, Commander, Creature Tokens */}
-                    <div className="relative flex-1 min-h-0 flex items-center gap-3 overflow-x-auto no-scrollbar py-1 pt-3.5">
-                      <span className="pointer-events-none select-none absolute top-0 left-0 font-mono-num text-[7.5px] uppercase tracking-[0.16em] text-[var(--ink-muted)]/55">
+                  <div className="relative z-[1] flex-1 min-w-0 min-h-0 flex flex-col gap-1 overflow-y-auto no-scrollbar">
+                    {/* Frontline Row (~50%): Creatures · Planeswalkers · Commander · Creature Tokens */}
+                    <div className="relative flex-[2] min-h-[88px] 2xl:min-h-[126px] flex items-center gap-2.5 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/42 bg-[var(--bg)]/22 px-2 py-1 pt-3.5">
+                      <span className="pointer-events-none select-none absolute top-0.5 left-2 font-mono-num text-[7.5px] uppercase tracking-[0.14em] text-[var(--ink-muted)]/85">
                         Creatures · Planeswalkers · Commander ({playerFrontline.length + creatureTokenGroups.reduce((s, t) => s + t.count, 0)})
                       </span>
                       {playerNonlands.length === 0 && tokens.length === 0 ? (
-                        <div className="w-full text-center text-[11.5px] text-[var(--ink-muted)] opacity-65">
+                        <div className="w-full text-center text-[11px] text-[var(--ink-muted)] opacity-60">
                           Cast permanents from your hand or Command Zone
                         </div>
                       ) : playerFrontline.length === 0 && creatureTokenGroups.length === 0 ? (
-                        <div className="w-full text-center text-[10.5px] font-mono-num uppercase tracking-[0.08em] text-[var(--ink-muted)] opacity-45">
+                        <div className="w-full text-center text-[10px] font-mono-num uppercase tracking-[0.08em] text-[var(--ink-muted)] opacity-45">
                           Empty frontline
                         </div>
                       ) : (
                         <>
                           {playerFrontline.map((item) =>
-                            renderPlayerCard(item, 'h-full max-h-[144px] xl:max-h-[172px]')
+                            renderPlayerCard(item, 'h-[96px] lg:h-[108px] 2xl:h-[130px]')
                           )}
                           {creatureTokenGroups.map(renderTokenChip)}
                         </>
                       )}
                     </div>
 
-                    {/* Middle Row: Artifacts, Instants/Sorceries, Attached Equipment/Auras, Other Tokens */}
-                    {(playerMiddle.length > 0 || otherTokenGroups.length > 0) && (
-                      <div className="relative flex items-center gap-2.5 min-h-[62px] overflow-x-auto no-scrollbar py-1 pt-3.5 border-t border-[var(--line)]/40">
-                        <span className="pointer-events-none select-none absolute top-0.5 left-0 font-mono-num text-[7px] uppercase tracking-[0.14em] text-[var(--ink-muted)]/55">
-                          Artifacts · Spells · Tokens ({playerMiddle.length + otherTokenGroups.reduce((s, t) => s + t.count, 0)})
+                    {/* Support Row (~25%): Artifacts · Sorceries · Instants · Tokens */}
+                    <div
+                      className={`relative flex-1 ${
+                        playerMiddle.length > 0 || otherTokenGroups.length > 0
+                          ? 'flex min-h-[76px] xl:min-h-[88px]'
+                          : 'hidden sm:flex min-h-[48px]'
+                      } items-center gap-2 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/38 bg-[var(--bg)]/18 px-2 py-1`}
+                    >
+                      <span className="font-mono-num text-[7.5px] uppercase tracking-[0.12em] text-[var(--ink-muted)]/85 w-[96px] shrink-0 leading-tight">
+                        Artifacts · Spells · Tokens
+                        <span className="block text-[9.5px] font-semibold text-[var(--ink-secondary)]">
+                          {playerMiddle.length + otherTokenGroups.reduce((s, t) => s + t.count, 0)}
                         </span>
-                        {playerMiddle.map((item) => renderPlayerCard(item, 'h-[62px] xl:h-[78px]'))}
-                        {otherTokenGroups.map(renderTokenChip)}
-                      </div>
-                    )}
+                      </span>
+                      {playerMiddle.length === 0 && otherTokenGroups.length === 0 ? (
+                        <span className="text-[9.5px] font-mono-num text-[var(--ink-muted)]/42 truncate">
+                          Rocks, equipment, resolved spells & other tokens
+                        </span>
+                      ) : (
+                        <>
+                          {playerMiddle.map((item) => renderPlayerCard(item, 'h-[66px] lg:h-[74px] 2xl:h-[88px]'))}
+                          {otherTokenGroups.map(renderTokenChip)}
+                        </>
+                      )}
+                    </div>
 
-                    {/* Bottom Row: Lands */}
-                    <div className="flex items-center gap-2 min-h-[54px] overflow-x-auto no-scrollbar">
+                    {/* Back Row (~25%): Lands */}
+                    <div className="flex-1 min-h-[48px] flex items-center gap-2 overflow-x-auto no-scrollbar rounded-lg border border-dashed border-[var(--line-strong)]/38 bg-[var(--bg)]/18 px-2 py-0.5">
                 {/* Left Land Mana Counter with Scratched/Used Pips */}
                 <div className="flex flex-col items-start justify-center gap-1 min-w-[78px] max-w-[98px] pr-2 border-r border-[var(--line)]/70 shrink-0">
                   <div className="flex items-center justify-between w-full gap-1">
@@ -6088,8 +6369,8 @@ export function PlaytestView({
                       onClick={() => handlePlayFromHand(item)}
                       className={`group relative aspect-[63/88] rounded-[9px] overflow-hidden shrink-0 cursor-pointer transition-all duration-150 hover:-translate-y-3.5 hover:scale-[1.08] hover:z-30 hover:ring-2 hover:ring-[#e0d2b5] hover:shadow-2xl ${
                         showCoach && player.hand.length >= 8
-                          ? 'w-[80px] sm:w-[88px] lg:w-[96px] xl:w-[106px]'
-                          : 'w-[88px] sm:w-[100px] lg:w-[114px] xl:w-[128px]'
+                          ? 'w-[74px] sm:w-[82px] lg:w-[88px] 2xl:w-[106px]'
+                          : 'w-[78px] sm:w-[86px] lg:w-[96px] 2xl:w-[124px]'
                       } ${
                         bottomMode > 0
                           ? 'ring-2 ring-[var(--warning)]'

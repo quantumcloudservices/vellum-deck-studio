@@ -2774,6 +2774,8 @@ export default function App() {
               onCacheCards={cacheDiscoveredCards}
               onInspectCard={setInspectingCard}
               activeAccountName={activeAccount?.name}
+              appDarkMode={darkMode}
+              onSetAppDarkMode={setDarkMode}
               inCombatMode={inCombatMode}
               onEnterCombat={() => {
                 window.scrollTo(0, 0);
