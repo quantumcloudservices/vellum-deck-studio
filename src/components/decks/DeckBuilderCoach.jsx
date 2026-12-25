@@ -99,12 +99,12 @@ export function DeckBuilderCoach({
       className="rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] p-5 space-y-5 animate-view"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--line)]">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Lightbulb className="w-4.5 h-4.5 text-[#d8a962]" />
+      <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--line)]">
+        <div className="space-y-1 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Lightbulb className="w-4 h-4 text-[#d8a962] shrink-0" />
             <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Deck Builder Coach</h2>
-            <span className="font-mono-num text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)]">
+            <span className="font-mono-num text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)] whitespace-nowrap">
               {analysis.readiness}% baseline fit
             </span>
           </div>
@@ -116,7 +116,7 @@ export function DeckBuilderCoach({
         <button
           type="button"
           onClick={onClose}
-          className="p-1.5 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+          className="p-1.5 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
           aria-label="Close Builder Coach"
         >
           <X className="w-4 h-4" />

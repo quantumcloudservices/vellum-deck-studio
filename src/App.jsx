@@ -229,6 +229,10 @@ export default function App() {
   const [syncState, setSyncState] = useState('syncing'); // 'syncing' | 'ready' | 'offline'
 
   const [activeDeckId, setActiveDeckId] = useState(null);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [view, activeDeckId]);
   const [lastAddedDeckCard, setLastAddedDeckCard] = useState(null);
   const [playtestDeckId, setPlaytestDeckId] = useState(INITIAL_DECKS[0].id);
   const [inCombatMode, setInCombatMode] = useState(false);
@@ -1390,25 +1394,73 @@ export default function App() {
   }, []);
 
   const handleCreateDeck = useCallback(
-    ({ name, subtitle, format, colors }) => {
+    ({ name, subtitle, format, colors, commanderCard = null }) => {
       const id = `deck-${Date.now()}`;
+      if (commanderCard) {
+        cacheDiscoveredCards([commanderCard]);
+      }
+      const derivedColors =
+        format === 'Commander' && commanderCard
+          ? commanderCard.colorIdentity?.length
+            ? commanderCard.colorIdentity
+            : ['C']
+          : colors?.length
+          ? colors
+          : [];
       const newDeck = {
         id,
         name,
         subtitle,
         format,
-        commander: null,
-        coverCard: null,
-        colors: colors.length ? colors : ['C'],
+        commander: commanderCard?.name || null,
+        coverCard: commanderCard?.name || null,
+        colors: derivedColors,
         updatedAt: new Date().toISOString().slice(0, 10),
-        cards: [],
+        cards: commanderCard
+          ? [{ name: commanderCard.name, qty: 1, board: 'commander', proxy: false }]
+          : [],
       };
       setDecks((prev) => [newDeck, ...prev]);
       setActiveDeckId(id);
       setView('decks');
-      notify(`Created deck "${name}"`);
+      notify(
+        commanderCard
+          ? `Created "${name}" led by ${commanderCard.name}`
+          : `Created deck "${name}"`
+      );
     },
-    [notify]
+    [cacheDiscoveredCards, notify]
+  );
+
+  const handleSetDeckCommander = useCallback(
+    (deckId, commanderCard) => {
+      if (!deckId || !commanderCard) return;
+      cacheDiscoveredCards([commanderCard]);
+      const nextColors = commanderCard.colorIdentity?.length
+        ? commanderCard.colorIdentity
+        : ['C'];
+      setDecks((prev) =>
+        prev.map((d) => {
+          if (d.id !== deckId) return d;
+          const remaining = d.cards.filter(
+            (c) => c.board !== 'commander' && c.name !== commanderCard.name
+          );
+          return {
+            ...d,
+            commander: commanderCard.name,
+            coverCard: commanderCard.name,
+            colors: nextColors,
+            updatedAt: new Date().toISOString().slice(0, 10),
+            cards: [
+              { name: commanderCard.name, qty: 1, board: 'commander', proxy: false },
+              ...remaining,
+            ],
+          };
+        })
+      );
+      notify(`Assigned ${commanderCard.name} as commander & updated color identity`);
+    },
+    [cacheDiscoveredCards, notify]
   );
 
   const handleDeleteDeck = useCallback(
@@ -2065,7 +2117,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col lg:flex-row">
       {/* Desktop Left Sidebar (hidden in Playtest Combat Mode) */}
       {!hideAppChrome && (
       <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-[var(--line)] glass-panel">
@@ -2569,6 +2621,7 @@ export default function App() {
             getCard={getCard}
             ownedMap={ownedMap}
             onCreateDeck={handleCreateDeck}
+            onSetDeckCommander={handleSetDeckCommander}
             onDeleteDeck={handleDeleteDeck}
             onUpdateDeckCardQty={handleUpdateDeckCardQty}
             onToggleDeckCardProxy={handleToggleDeckCardProxy}
@@ -2741,7 +2794,7 @@ export default function App() {
 
       {/* Mobile Bottom Navigation (hidden in Playtest Combat Mode) */}
       {!hideAppChrome && (
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom flex items-center justify-between border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md px-1 pt-1.5 overflow-x-auto no-scrollbar">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom flex items-center justify-around border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md px-0.5 pt-1.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = view === item.id;
@@ -2749,12 +2802,12 @@ export default function App() {
             <button
               key={item.id}
               onClick={() => setView(item.id)}
-              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium shrink-0 cursor-pointer ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-lg text-[9px] font-medium tracking-[-0.02em] leading-none cursor-pointer ${
                 active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{item.short}</span>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full">{item.short}</span>
             </button>
           );
         })}

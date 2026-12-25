@@ -94,6 +94,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   /* Frosted depth on desktop; lighter compositing on mobile for silky 60fps scrolling */
@@ -114,6 +116,8 @@
   body {
     margin: 0;
     min-height: 100vh;
+    overflow-x: clip;
+    max-width: 100%;
     background:
       radial-gradient(ellipse 58% 48% at 92% 4%, var(--aura-1), transparent 65%),
       radial-gradient(ellipse 52% 46% at 4% 94%, var(--aura-2), transparent 65%),
@@ -357,7 +361,7 @@
   }
 }
 .animate-view {
-  animation: viewReveal 280ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+  animation: viewReveal 280ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
 }
 
 /* Subtle modal / drawer enter */
@@ -386,7 +390,7 @@
   }
 }
 .animate-modal {
-  animation: modalIn 220ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+  animation: modalIn 220ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
 }
 
 /* Hide scrollbars on horizontal filter rails while keeping scroll */

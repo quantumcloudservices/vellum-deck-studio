@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Play,
@@ -18,6 +19,9 @@ import {
   Printer,
   Share2,
   Lightbulb,
+  Search,
+  Loader2,
+  Crown,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
@@ -31,46 +35,255 @@ import {
   formatUSD,
   hypergeometricAtLeast,
   parseManaCost,
+  searchScryfallCards,
 } from '../services/scryfall.js';
 import { BASIC_LANDS, FORMAT_RULES } from '../data/seedData.js';
 
-function CreateDeckModal({ open, onClose, onCreate }) {
-  const [name, setName] = useState('');
-  const [subtitle, setSubtitle] = useState('');
-  const [format, setFormat] = useState('Commander');
-  const [colors, setColors] = useState(['U', 'B']);
+function CommanderSearchPicker({ selectedCommander, onSelect, onClear }) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (selectedCommander) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        let hits = await searchScryfallCards(`${trimmed} is:commander`, ctrl.signal);
+        if (!hits.length) {
+          hits = await searchScryfallCards(trimmed, ctrl.signal);
+        }
+        setResults(hits.slice(0, 8));
+      } catch (err) {
+        if (err.name !== 'AbortError') setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 260);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query, selectedCommander]);
+
+  const derivedColors = selectedCommander
+    ? selectedCommander.colorIdentity?.length
+      ? selectedCommander.colorIdentity
+      : ['C']
+    : [];
+
+  if (selectedCommander) {
+    return (
+      <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-[var(--ink)] bg-[var(--accent-soft)]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-14 rounded-md overflow-hidden border border-[var(--line)] shrink-0">
+            <CardArtwork card={selectedCommander} variant="thumb" className="w-full h-full" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="text-[13px] font-semibold text-[var(--ink)] truncate">
+              {selectedCommander.name}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ColorIdentityPips colors={derivedColors} size="xs" />
+              <span className="text-[10.5px] font-mono-num text-[var(--ink-muted)]">
+                Color identity
+              </span>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onClear();
+            setQuery('');
+          }}
+          className="px-2.5 py-1 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[11px] font-medium cursor-pointer shrink-0"
+        >
+          Change
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search your commander (e.g. Etali, Alela, Smaug)…"
+          className="w-full pl-9 pr-9 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--line-strong)] text-[13.5px] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/20"
+        />
+        {loading && (
+          <Loader2 className="w-4 h-4 animate-spin text-[var(--ink-muted)] absolute right-3 top-1/2 -translate-y-1/2" />
+        )}
+      </div>
+      {results.length > 0 && (
+        <div className="max-h-[196px] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg)] divide-y divide-[var(--line)]">
+          {results.map((card) => (
+            <button
+              key={`${card.name}-${card.set}`}
+              type="button"
+              onClick={() => onSelect(card)}
+              className="w-full flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-[var(--surface-subtle)] text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-7 h-10 rounded-[3px] overflow-hidden border border-[var(--line)] shrink-0">
+                  <CardArtwork card={card} variant="thumb" className="w-full h-full" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-medium text-[var(--ink)] truncate">
+                    {card.name}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                    {card.typeLine}
+                  </div>
+                </div>
+              </div>
+              <ColorIdentityPips
+                colors={card.colorIdentity?.length ? card.colorIdentity : ['C']}
+                size="xs"
+              />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssignCommanderModal({ open, deckName, onClose, onAssign }) {
+  const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    if (!open) setSelected(null);
+  }, [open]);
 
   if (!open) return null;
 
-  const toggleColor = (c) => {
-    setColors((prev) =>
-      prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]
-    );
-  };
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="animate-modal w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-5 sm:p-6 space-y-4"
+        style={{ boxShadow: 'var(--shadow-float)' }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-[18px] font-semibold tracking-[-0.02em]">Assign Commander</h2>
+            <p className="text-[12px] text-[var(--ink-muted)] mt-0.5">
+              Sets the color identity of <strong>{deckName}</strong> automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <CommanderSearchPicker
+          selectedCommander={selected}
+          onSelect={setSelected}
+          onClear={() => setSelected(null)}
+        />
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-full text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!selected}
+            onClick={() => {
+              onAssign(selected);
+              onClose();
+            }}
+            className="px-5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
+          >
+            Set Commander
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function CreateDeckModal({ open, onClose, onCreate }) {
+  const [format, setFormat] = useState('Commander');
+  const [selectedCommander, setSelectedCommander] = useState(null);
+  const [name, setName] = useState('');
+  const [subtitle, setSubtitle] = useState('');
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setSelectedCommander(null);
+      setName('');
+      setSubtitle('');
+      setFormError('');
+      setFormat('Commander');
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const derivedColors = selectedCommander
+    ? selectedCommander.colorIdentity?.length
+      ? selectedCommander.colorIdentity
+      : ['C']
+    : [];
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    setFormError('');
+    if (format === 'Commander' && !selectedCommander) {
+      setFormError('Choose your Commander first — the deck’s color identity is taken automatically from it.');
+      return;
+    }
+    const finalName = name.trim() || selectedCommander?.name?.split(',')[0] || '';
+    if (!finalName) {
+      setFormError('Enter a deck name.');
+      return;
+    }
     onCreate({
-      name: name.trim(),
-      subtitle: subtitle.trim() || 'Custom brew',
+      name: finalName,
+      subtitle: subtitle.trim() || (selectedCommander ? `${selectedCommander.name} build` : 'Custom brew'),
       format,
-      colors,
+      colors: derivedColors,
+      commanderCard: format === 'Commander' ? selectedCommander : null,
     });
-    setName('');
-    setSubtitle('');
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/40 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="animate-modal w-full max-w-md rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-6 space-y-5"
+        className="animate-modal w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-5 sm:p-6 space-y-4"
         style={{ boxShadow: 'var(--shadow-float)' }}
       >
         <div className="flex items-center justify-between">
@@ -85,26 +298,7 @@ function CreateDeckModal({ open, onClose, onCreate }) {
         </div>
 
         <div className="space-y-3.5">
-          <div>
-            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Deck Name</label>
-            <input
-              required
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Dimir Reanimator"
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--line-strong)] text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/20"
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Archetype Note</label>
-            <input
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="e.g. Graveyard tempo & tutors"
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--line-strong)] text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/20"
-            />
-          </div>
+          {/* Format first */}
           <div>
             <label className="block text-[12px] text-[var(--ink-secondary)] mb-1.5">Format</label>
             <div className="grid grid-cols-2 gap-2">
@@ -112,7 +306,10 @@ function CreateDeckModal({ open, onClose, onCreate }) {
                 <button
                   type="button"
                   key={fmt}
-                  onClick={() => setFormat(fmt)}
+                  onClick={() => {
+                    setFormat(fmt);
+                    setFormError('');
+                  }}
                   className={`px-3 py-2 rounded-lg border text-[13px] font-medium cursor-pointer transition-colors ${
                     format === fmt
                       ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]'
@@ -124,29 +321,56 @@ function CreateDeckModal({ open, onClose, onCreate }) {
               ))}
             </div>
           </div>
-          <div>
-            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1.5">Color Identity</label>
-            <div className="flex items-center gap-2">
-              {['W', 'U', 'B', 'R', 'G', 'C'].map((c) => {
-                const active = colors.includes(c);
-                return (
-                  <button
-                    type="button"
-                    key={c}
-                    onClick={() => toggleColor(c)}
-                    className={`p-1.5 rounded-full border transition-all cursor-pointer ${
-                      active
-                        ? 'border-[var(--ink)] ring-1 ring-[var(--ink)] scale-105'
-                        : 'border-[var(--line)] opacity-45 hover:opacity-100'
-                    }`}
-                  >
-                    <ManaPip symbol={c} size="sm" />
-                  </button>
-                );
-              })}
+
+          {/* Commander-first required step for Commander format */}
+          {format === 'Commander' && (
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink)]">
+                <Crown className="w-3.5 h-3.5 text-[#d8a962] shrink-0" />
+                <span>Commander (sets color identity automatically)</span>
+              </label>
+              <CommanderSearchPicker
+                selectedCommander={selectedCommander}
+                onSelect={(card) => {
+                  setSelectedCommander(card);
+                  if (!name.trim()) setName(card.name.split(',')[0]);
+                  setFormError('');
+                }}
+                onClear={() => setSelectedCommander(null)}
+              />
             </div>
+          )}
+
+          <div>
+            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Deck Name</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={selectedCommander ? selectedCommander.name.split(',')[0] : 'e.g. Dimir Reanimator'}
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--line-strong)] text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/20"
+            />
           </div>
+          <div>
+            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Archetype Note</label>
+            <input
+              value={subtitle}
+              onChange={(e) => setSubtitle(e.target.value)}
+              placeholder="e.g. Treasure ramp & burn"
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg)] border border-[var(--line-strong)] text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/20"
+            />
+          </div>
+          {format !== 'Commander' && (
+            <p className="text-[11.5px] text-[var(--ink-muted)]">
+              Color identity automatically updates from the cards you add to this deck.
+            </p>
+          )}
         </div>
+
+        {formError && (
+          <div className="text-[12px] text-[var(--danger)] px-3 py-2 rounded-lg bg-[var(--danger-soft)]">
+            {formError}
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2 pt-2">
           <button
@@ -158,13 +382,15 @@ function CreateDeckModal({ open, onClose, onCreate }) {
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium hover:opacity-90 cursor-pointer"
+            disabled={format === 'Commander' && !selectedCommander}
+            className="px-5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
           >
             Create Deck
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -178,6 +404,7 @@ export function DecksView({
   getCard,
   ownedMap,
   onCreateDeck,
+  onSetDeckCommander,
   onDeleteDeck,
   onUpdateDeckCardQty,
   onToggleDeckCardProxy,
@@ -204,6 +431,7 @@ export function DecksView({
   const [hoverPreview, setHoverPreview] = useState(null);
   const [coachOpen, setCoachOpen] = useState(false);
   const [coachPickingCard, setCoachPickingCard] = useState(null);
+  const [assignCommanderOpen, setAssignCommanderOpen] = useState(false);
 
   const activeDeck = sharedDeck || decks.find((d) => d.id === activeDeckId) || null;
   const isSharedView = Boolean(sharedDeck);
@@ -659,20 +887,20 @@ const ANY_NUMBER_CARDS = new Set([
         </div>
       )}
 
-      {/* Back Breadcrumb */}
-      <div className="flex items-center justify-between gap-4">
+      {/* Back Breadcrumb & Wrapping Action Bar (prevents mobile overflow!) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <button
           onClick={() => {
             setMvFilter(null);
             onSelectDeck(null);
           }}
-          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
           All Decks
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             onClick={handleCopyDeck}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
@@ -1005,7 +1233,19 @@ const ANY_NUMBER_CARDS = new Set([
 
         {/* Legality Checklist */}
         <div className="lg:col-span-4 space-y-2.5">
-          <div className="text-[13px] font-semibold">Legality Check</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[13px] font-semibold">Legality Check</div>
+            {activeDeck.format === 'Commander' && !activeDeck.commander && !isSharedView && onSetDeckCommander && (
+              <button
+                type="button"
+                onClick={() => setAssignCommanderOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium cursor-pointer hover:opacity-90 shrink-0"
+              >
+                <Crown className="w-3 h-3" />
+                Assign Commander
+              </button>
+            )}
+          </div>
           {issues.length === 0 ? (
             <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--positive-soft)] text-[var(--positive)] text-[12.5px]">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1335,6 +1575,12 @@ const ANY_NUMBER_CARDS = new Set([
         open={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
         onCreate={onCreateDeck}
+      />
+      <AssignCommanderModal
+        open={assignCommanderOpen}
+        deckName={activeDeck?.name || ''}
+        onClose={() => setAssignCommanderOpen(false)}
+        onAssign={(card) => onSetDeckCommander?.(activeDeck.id, card)}
       />
       <CardHoverPreview preview={hoverPreview} />
       <PrintPickerModal

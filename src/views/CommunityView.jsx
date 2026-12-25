@@ -639,9 +639,9 @@ export function CommunityView({
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-4">
           <ul className="space-y-2.5 text-[14px] text-[var(--ink)]">
-            <li className="flex items-start gap-2.5"><Users className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" />Add friends by email (SHA-256 blinded) or short <span className="font-mono-num">VEL-XXXX</span> Friend ID with mutual acceptance</li>
-            <li className="flex items-start gap-2.5"><MessageCircle className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" />Private 1:1 messaging between accepted friends with card and deck attachments</li>
-            <li className="flex items-start gap-2.5"><ArrowLeftRight className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" />Mutual trade matcher and two-party card transfers between collections, binders, and decks</li>
+            <li className="flex items-start gap-2.5"><Users className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" /><span>Add friends by email (SHA-256 blinded) or short <span className="font-mono-num">VEL-XXXX</span> Friend ID with mutual acceptance</span></li>
+            <li className="flex items-start gap-2.5"><MessageCircle className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" /><span>Private 1:1 messaging between accepted friends with card and deck attachments</span></li>
+            <li className="flex items-start gap-2.5"><ArrowLeftRight className="w-4 h-4 text-[var(--positive)] shrink-0 mt-0.5" /><span>Mutual trade matcher and two-party card transfers between collections, binders, and decks</span></li>
           </ul>
           <button
             type="button"

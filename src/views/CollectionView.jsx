@@ -293,10 +293,10 @@ export function CollectionView({
             <span className="text-[var(--ink)] font-medium">{formatUSD(totalFilteredValue)}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setShowSets((v) => !v)}
-            className={`px-3.5 py-2 rounded-full border text-[12.5px] font-medium transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-full border text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               showSets
                 ? 'bg-[var(--surface-subtle)] border-[var(--line-strong)] text-[var(--ink)]'
                 : 'border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -306,21 +306,21 @@ export function CollectionView({
           </button>
           <button
             onClick={() => onOpenImportExport?.({ tab: 'import', entries: filtered, label: binderTab })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             Import
           </button>
           <button
             onClick={handleExport}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] whitespace-nowrap shrink-0 hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
           <button
             onClick={onOpenAddCard}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium hover:opacity-90 transition-opacity cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Add Card
@@ -434,9 +434,9 @@ export function CollectionView({
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-[180px] max-w-[260px]">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-center justify-between gap-2.5">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
+          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[180px] sm:max-w-[260px]">
             <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={query}
@@ -446,7 +446,7 @@ export function CollectionView({
             />
           </div>
 
-          <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] shrink-0">
+          <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] shrink-0 max-w-full overflow-x-auto no-scrollbar">
             {COLORS.map((c) => {
               const active = selectedColors.includes(c);
               return (
@@ -489,13 +489,13 @@ export function CollectionView({
           </select>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px]">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+        <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
+          <div className="inline-flex flex-1 sm:flex-none min-w-0 items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--line-strong)] text-[12.5px]">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="bg-transparent focus:outline-none cursor-pointer"
+              className="bg-transparent focus:outline-none cursor-pointer w-full sm:w-auto min-w-0"
             >
               <option value="value_desc">Value: High → Low</option>
               <option value="value_asc">Value: Low → High</option>
