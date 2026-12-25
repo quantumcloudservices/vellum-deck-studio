@@ -229,6 +229,7 @@ export default function App() {
   const [syncState, setSyncState] = useState('syncing'); // 'syncing' | 'ready' | 'offline'
 
   const [activeDeckId, setActiveDeckId] = useState(null);
+  const [lastAddedDeckCard, setLastAddedDeckCard] = useState(null);
   const [playtestDeckId, setPlaytestDeckId] = useState(INITIAL_DECKS[0].id);
   const [inCombatMode, setInCombatMode] = useState(false);
   const [buyListScope, setBuyListScope] = useState('all');
@@ -1315,6 +1316,7 @@ export default function App() {
 
   const handleAddCardToDeck = useCallback(
     (deckId, cardName, qty = 1, board = 'main') => {
+      setLastAddedDeckCard({ deckId, name: cardName, ts: Date.now() });
       setDecks((prev) =>
         prev.map((d) => {
           if (d.id !== deckId) return d;
@@ -2572,6 +2574,19 @@ export default function App() {
             onToggleDeckCardProxy={handleToggleDeckCardProxy}
             onMoveDeckCardBoard={handleMoveDeckCardBoard}
             onOpenAddCardToDeck={(deckId) => setAddModal({ open: true, mode: 'deck', deckId })}
+            onAddSuggestedToDeck={(deckId, card) => {
+              cacheDiscoveredCards([card]);
+              if (card?.set && card?.collectorNumber) {
+                setCustomCatalog((prev) => ({ ...prev, [card.name]: card }));
+                setPrintPrefs((prev) => ({
+                  ...prev,
+                  [card.name]: { set: card.set, collectorNumber: card.collectorNumber },
+                }));
+              }
+              handleAddCardToDeck(deckId, card.name, 1, 'main');
+            }}
+            onCacheCards={cacheDiscoveredCards}
+            lastAddedDeckCard={lastAddedDeckCard}
             onInspectCard={setInspectingCard}
             onPlaytestDeck={playtestDeck}
             onOpenBuyListForDeck={openBuyListForDeck}

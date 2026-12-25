@@ -17,9 +17,12 @@ import {
   Upload,
   Printer,
   Share2,
+  Lightbulb,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
+import { PrintPickerModal } from '../components/PrintPickerModal.jsx';
+import { DeckBuilderCoach } from '../components/decks/DeckBuilderCoach.jsx';
 import { getSharedDeckUrl } from '../services/deckShare.js';
 import { ColorIdentityPips, ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
 import {
@@ -180,6 +183,9 @@ export function DecksView({
   onToggleDeckCardProxy,
   onMoveDeckCardBoard,
   onOpenAddCardToDeck,
+  onAddSuggestedToDeck,
+  onCacheCards,
+  lastAddedDeckCard = null,
   onInspectCard,
   onPlaytestDeck,
   onOpenBuyListForDeck,
@@ -196,6 +202,8 @@ export function DecksView({
   const [folderFilter, setFolderFilter] = useState('All');
   const [copied, setCopied] = useState(false);
   const [hoverPreview, setHoverPreview] = useState(null);
+  const [coachOpen, setCoachOpen] = useState(false);
+  const [coachPickingCard, setCoachPickingCard] = useState(null);
 
   const activeDeck = sharedDeck || decks.find((d) => d.id === activeDeckId) || null;
   const isSharedView = Boolean(sharedDeck);
@@ -853,6 +861,18 @@ const ANY_NUMBER_CARDS = new Set([
               </button>
             )}
             <button
+              onClick={() => setCoachOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-[13px] font-medium backdrop-blur-sm transition-colors cursor-pointer ${
+                coachOpen
+                  ? 'bg-[#d8a962] border-[#d8a962] text-[#15171a]'
+                  : 'bg-white/15 border-white/30 text-white hover:bg-white/25'
+              }`}
+              title="Open Deck Builder Coach (bracket baseline, live feedback & card suggestions)"
+            >
+              <Lightbulb className="w-4 h-4" />
+              Builder Coach
+            </button>
+            <button
               onClick={() => onPlaytestDeck(activeDeck.id)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 border border-white/30 text-white text-[13px] font-medium backdrop-blur-sm hover:bg-white/25 transition-colors cursor-pointer"
             >
@@ -869,6 +889,20 @@ const ANY_NUMBER_CARDS = new Set([
           </div>
         </div>
       </div>
+
+      {/* Builder Coach Panel (toggled from Deck Banner) */}
+      {coachOpen && !isSharedView && (
+        <DeckBuilderCoach
+          deck={activeDeck}
+          getCard={getCard}
+          ownedMap={ownedMap}
+          lastAddedCard={lastAddedDeckCard?.deckId === activeDeck.id ? lastAddedDeckCard.name : null}
+          onClose={() => setCoachOpen(false)}
+          onAddSuggestedCard={(card) => setCoachPickingCard(card)}
+          onInspectCard={onInspectCard}
+          onCacheCards={onCacheCards}
+        />
+      )}
 
       {/* Analytics Row: Mana Curve + Color Distribution + Ownership & Legality */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
@@ -1303,6 +1337,17 @@ const ANY_NUMBER_CARDS = new Set([
         onCreate={onCreateDeck}
       />
       <CardHoverPreview preview={hoverPreview} />
+      <PrintPickerModal
+        cardName={coachPickingCard?.name || null}
+        currentSet={coachPickingCard?.set || ''}
+        currentCollectorNumber={coachPickingCard?.collectorNumber || ''}
+        confirmLabel={activeDeck ? `Adds 1× to ${activeDeck.name}` : ''}
+        onClose={() => setCoachPickingCard(null)}
+        onSelectPrint={(selectedPrint) => {
+          onAddSuggestedToDeck?.(activeDeck.id, selectedPrint);
+          setCoachPickingCard(null);
+        }}
+      />
     </div>
   );
 }
