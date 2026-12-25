@@ -60,7 +60,7 @@ export function suggestAtlasCategory(card) {
   }
   if (/draw a card|draw two|draw cards/.test(txt)) return 'draw';
   if (/win the game|extra turn|each opponent loses/.test(txt)) return 'finisher';
-  return 'game_changer';
+  return 'flex';
 }
 
 /** Assign deterministic binder slot codes (A-01, A-02, ...) sorted alphabetically. */
@@ -71,6 +71,13 @@ export function assignAtlasSlotCodes(pool = []) {
     map[entry.name] = `A-${String(idx + 1).padStart(2, '0')}`;
   });
   return map;
+}
+
+/** Resolve the live unit USD price for an Atlas Pool entry (honors foil/etched finish). */
+export function getAtlasEntryPrice(entry, card) {
+  const isFoil = Boolean(entry?.foil || entry?.finish === 'foil' || entry?.finish === 'etched');
+  if (isFoil && Number.isFinite(card?.usdFoil)) return Number(card.usdFoil);
+  return Number(card?.usd || 0);
 }
 
 /** Compute which Atlas Decks reference each Global Pool card + aggregate savings math. */
@@ -94,8 +101,9 @@ export function computeAtlasMetrics(atlasPool = [], atlasDecks = [], getCard) {
 
   for (const entry of atlasPool) {
     const card = getCard ? getCard(entry.name) : null;
-    const price = Number(card?.usd || 0);
-    const owned = Math.max(1, Number(entry.qty || 1));
+    const price = getAtlasEntryPrice(entry, card);
+    // Global Pool always represents 1 shared physical copy per staple
+    const owned = 1;
     poolValue += price * owned;
     const decksUsing = usageByCard[entry.name]?.length || 0;
     if (decksUsing > owned) {

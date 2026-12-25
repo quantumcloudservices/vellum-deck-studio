@@ -58,7 +58,7 @@ const HEADER_ALIASES = {
 
 const SAMPLE_COLLECTION_TEXT = `Name,Qty,Set,Collector Number,Finish,Condition,Binder
 Sol Ring,2,CMM,410,Non-Foil,NM,Staples
-Rhystic Study,1,WOT,62,Foil,NM,Staples
+Rhystic Study,1,WOT,25,Foil,NM,Staples
 Cyclonic Rift,1,CMM,84,Non-Foil,LP,Staples
 Smothering Tithe,1,CMM,57,Foil,NM,Trade
 Lightning Bolt,4,2X2,117,Non-Foil,NM,Modern`;
@@ -69,7 +69,7 @@ const SAMPLE_DECK_TEXT = `Commander
 Deck
 1 Sol Ring (CMM) 410
 1 Arcane Signet (CMM) 365
-1 Rhystic Study (WOT) 62 *F*
+1 Rhystic Study (WOT) 25 *F*
 1 Smothering Tithe (CMM) 57
 1 Cyclonic Rift (CMM) 84
 1 Teferi's Protection (2X2) 32

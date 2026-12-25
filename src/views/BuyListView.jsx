@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ManaCost } from '../components/ManaSymbols.jsx';
+import { PrintPickerModal } from '../components/PrintPickerModal.jsx';
 import { csvEscapeCell, downloadTextFile, formatUSD } from '../services/scryfall.js';
 import { getExternalLinks, getTcgplayerMassEntryUrl } from '../services/cardInsights.js';
 
@@ -36,6 +37,7 @@ export function BuyListView({
   onUpdateWishlistQty,
   onRemoveWishlist,
   onMarkPurchased,
+  onSelectPrint,
   onInspectCard,
   onNotify,
 }) {
@@ -45,6 +47,7 @@ export function BuyListView({
   const [purchaseAtlasDeckId, setPurchaseAtlasDeckId] = useState('');
   const [checked, setChecked] = useState({}); // key -> boolean (default true)
   const [copied, setCopied] = useState(false);
+  const [pickingCard, setPickingCard] = useState(null);
 
   React.useEffect(() => {
     setScope(initialScope);
@@ -319,9 +322,15 @@ export function BuyListView({
                               </button>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                                 <ManaCost cost={item.card.manaCost} size="xs" />
-                                <span className="font-mono-num text-[10.5px] text-[var(--ink-muted)]">
-                                  {item.card.set}
-                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setPickingCard(item.card)}
+                                  className="font-mono-num text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)] cursor-pointer transition-colors"
+                                  title={`Change printing for ${item.name} to update exact-print store links`}
+                                >
+                                  {item.card.set || 'Print'}
+                                  {item.card.collectorNumber ? ` #${item.card.collectorNumber}` : ''}
+                                </button>
                                 {item.sources.map((src) => (
                                   <span
                                     key={src}
@@ -334,17 +343,74 @@ export function BuyListView({
                                     {src}
                                   </span>
                                 ))}
-                                {(() => {
-                                  const mLinks = getExternalLinks(item.card);
-                                  return (
-                                    <span className="inline-flex items-center gap-1">
-                                      <a href={mLinks.tcgplayer} target="_blank" rel="noopener noreferrer" className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded border border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)]" title={`Search ${item.name} on TCGplayer`}>TCG</a>
-                                      <a href={mLinks.cardkingdom} target="_blank" rel="noopener noreferrer" className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded border border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)]" title={`Search ${item.name} on Card Kingdom`}>CK</a>
-                                      <a href={mLinks.cardmarket} target="_blank" rel="noopener noreferrer" className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded border border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)]" title={`Search ${item.name} on Cardmarket`}>CM</a>
-                                    </span>
-                                  );
-                                })()}
                               </div>
+                              {(() => {
+                                const mLinks = getExternalLinks(item.card);
+                                const printLabel = item.card.set
+                                  ? `${item.card.set}${item.card.collectorNumber ? ` #${item.card.collectorNumber}` : ''}`
+                                  : 'this print';
+                                const vendors = [
+                                  {
+                                    key: 'tcgplayer',
+                                    label: 'TCGplayer',
+                                    href: mLinks.tcgplayer,
+                                    exact: mLinks.exactPrint.tcgplayer,
+                                  },
+                                  {
+                                    key: 'cardkingdom',
+                                    label: 'Card Kingdom',
+                                    href: mLinks.cardkingdom,
+                                    exact: mLinks.exactPrint.cardkingdom,
+                                  },
+                                  {
+                                    key: 'cardmarket',
+                                    label: 'Cardmarket',
+                                    href: mLinks.cardmarket,
+                                    exact: mLinks.exactPrint.cardmarket,
+                                  },
+                                  ...(mLinks.exactPrint.cardhoarder
+                                    ? [
+                                        {
+                                          key: 'cardhoarder',
+                                          label: 'Cardhoarder',
+                                          href: mLinks.cardhoarder,
+                                          exact: true,
+                                        },
+                                      ]
+                                    : []),
+                                ];
+                                return (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                    {vendors.map((v) => (
+                                      <a
+                                        key={v.key}
+                                        href={v.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className={`inline-flex items-center gap-1 font-mono-num text-[9.5px] px-1.5 py-0.5 rounded border transition-colors whitespace-nowrap ${
+                                          v.exact
+                                            ? 'border-[var(--line-strong)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--ink)]'
+                                            : 'border-[var(--line)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)]'
+                                        }`}
+                                        title={
+                                          v.exact
+                                            ? `Direct listing for exact print (${printLabel}) on ${v.label}`
+                                            : `Search ${item.name}${item.card.setName ? ` (${item.card.setName})` : ''} on ${v.label}`
+                                        }
+                                      >
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                            v.exact ? 'bg-[var(--positive)]' : 'border border-[var(--ink-muted)]'
+                                          }`}
+                                          aria-hidden="true"
+                                        />
+                                        {v.label}
+                                        <ExternalLink className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                                      </a>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         </td>
@@ -391,27 +457,60 @@ export function BuyListView({
                             item.prices.tcg === minPrice ? 'text-[var(--positive)] font-semibold' : 'text-[var(--ink-muted)]'
                           }`}
                         >
-                          <a href={getExternalLinks(item.card).tcgplayer} target="_blank" rel="noopener noreferrer" className="hover:underline" title={`View ${item.name} on TCGplayer`}>
-                            {formatUSD(item.prices.tcg)}
-                          </a>
+                          {(() => {
+                            const l = getExternalLinks(item.card);
+                            return (
+                              <a
+                                href={l.tcgplayer}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline"
+                                title={l.exactPrint.tcgplayer ? `Direct exact-print listing on TCGplayer` : `Search ${item.name} on TCGplayer`}
+                              >
+                                {formatUSD(item.prices.tcg)}
+                              </a>
+                            );
+                          })()}
                         </td>
                         <td
                           className={`py-3 px-2 text-right font-mono-num text-[11.5px] whitespace-nowrap hidden xl:table-cell ${
                             item.prices.ck === minPrice ? 'text-[var(--positive)] font-semibold' : 'text-[var(--ink-muted)]'
                           }`}
                         >
-                          <a href={getExternalLinks(item.card).cardkingdom} target="_blank" rel="noopener noreferrer" className="hover:underline" title={`View ${item.name} on Card Kingdom`}>
-                            {formatUSD(item.prices.ck)}
-                          </a>
+                          {(() => {
+                            const l = getExternalLinks(item.card);
+                            return (
+                              <a
+                                href={l.cardkingdom}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline"
+                                title={l.exactPrint.cardkingdom ? `Direct exact-print listing on Card Kingdom` : `Search ${item.name} on Card Kingdom`}
+                              >
+                                {formatUSD(item.prices.ck)}
+                              </a>
+                            );
+                          })()}
                         </td>
                         <td
                           className={`py-3 px-2 text-right font-mono-num text-[11.5px] whitespace-nowrap hidden xl:table-cell ${
                             item.prices.cm === minPrice ? 'text-[var(--positive)] font-semibold' : 'text-[var(--ink-muted)]'
                           }`}
                         >
-                          <a href={getExternalLinks(item.card).cardmarket} target="_blank" rel="noopener noreferrer" className="hover:underline" title={`View ${item.name} on Cardmarket`}>
-                            {formatUSD(item.prices.cm)}
-                          </a>
+                          {(() => {
+                            const l = getExternalLinks(item.card);
+                            return (
+                              <a
+                                href={l.cardmarket}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline"
+                                title={l.exactPrint.cardmarket ? `Direct exact-print listing on Cardmarket` : `Search ${item.name} on Cardmarket`}
+                              >
+                                {formatUSD(item.prices.cm)}
+                              </a>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 pl-2 pr-3.5 text-right font-mono-num text-[12.5px] font-medium whitespace-nowrap">
                           {formatUSD(getActiveUnit(item) * item.qty)}
@@ -421,6 +520,17 @@ export function BuyListView({
                   })}
                 </tbody>
               </table>
+              <div className="px-3.5 py-2 border-t border-[var(--line)] bg-[var(--bg)]/50 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--ink-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--positive)]" />
+                  Direct exact-print listing (Scryfall)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full border border-[var(--ink-muted)]" />
+                  Store search fallback
+                </span>
+                <span className="ml-auto hidden sm:inline">Click any set badge to switch print &amp; update links</span>
+              </div>
             </div>
           )}
         </div>
@@ -495,7 +605,7 @@ export function BuyListView({
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--line-strong)] text-[12.5px] cursor-pointer"
             >
               <option value="collection">General Collection (Default)</option>
-              <option value="atlas_pool">Atlas Global Pool (Shared Staple)</option>
+              <option value="atlas_pool">Atlas Global Pool (1× Shared Staple)</option>
               {atlasDecks.length > 0 && (
                 <option value="atlas_core">Atlas Deck · Core Pool</option>
               )}
@@ -539,6 +649,19 @@ export function BuyListView({
           </p>
         </aside>
       </div>
+
+      <PrintPickerModal
+        cardName={pickingCard?.name || null}
+        currentSet={pickingCard?.set || ''}
+        currentCollectorNumber={pickingCard?.collectorNumber || ''}
+        confirmLabel="Updates Buy List exact-print links"
+        onClose={() => setPickingCard(null)}
+        onSelectPrint={(selectedPrint) => {
+          onSelectPrint?.(selectedPrint);
+          setPickingCard(null);
+          onNotify?.(`Updated ${selectedPrint.name} printing to ${selectedPrint.set} #${selectedPrint.collectorNumber}`);
+        }}
+      />
     </div>
   );
 }

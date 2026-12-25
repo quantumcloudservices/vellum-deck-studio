@@ -340,7 +340,183 @@ export async function searchScryfallCards(query, signal) {
   );
   if (!res.ok) return [];
   const json = await res.json();
-  return (json.data || []).slice(0, 18).map(normalizeScryfallCard);
+  return (json.data || []).slice(0, 24).map(normalizeScryfallCard);
+}
+
+export const CURATED_STAPLE_NAMES = [
+  'Sol Ring',
+  'Arcane Signet',
+  'Command Tower',
+  'Demonic Tutor',
+  'Vampiric Tutor',
+  'Rhystic Study',
+  'Smothering Tithe',
+  'Cyclonic Rift',
+  'Fierce Guardianship',
+  'Deflecting Swat',
+  "Jeska's Will",
+  'The One Ring',
+  'Ancient Tomb',
+  'Mana Vault',
+  'Enlightened Tutor',
+  'Mystical Tutor',
+  'Worldly Tutor',
+  "Teferi's Protection",
+  'Force of Will',
+  'Chrome Mox',
+];
+
+export const CURATED_STAPLES_QUERY =
+  '(is:gamechanger OR !"Sol Ring" OR !"Arcane Signet" OR !"Command Tower" OR !"Demonic Tutor" OR !"Vampiric Tutor" OR !"Cyclonic Rift" OR !"Rhystic Study" OR !"Smothering Tithe" OR !"The One Ring" OR !"Ancient Tomb" OR !"Mana Vault" OR !"Fierce Guardianship" OR !"Deflecting Swat" OR !"Jeska\'s Will") game:paper';
+
+export const CARD_TYPE_FILTERS = [
+  { id: 'all', label: 'All Types' },
+  { id: 'creature', label: 'Creature' },
+  { id: 'artifact', label: 'Artifact' },
+  { id: 'enchantment', label: 'Enchantment' },
+  { id: 'instant', label: 'Instant' },
+  { id: 'sorcery', label: 'Sorcery' },
+  { id: 'land', label: 'Land' },
+  { id: 'planeswalker', label: 'Planeswalker' },
+  { id: 'battle', label: 'Battle' },
+];
+
+export const MECHANIC_FILTERS = [
+  { id: 'all', label: 'All Mechanics', query: '' },
+  { id: 'gamechanger', label: 'Game Changer', query: 'is:gamechanger' },
+  {
+    id: 'tutor',
+    label: 'Tutor',
+    query:
+      '(o:"search your library for a card" OR o:"search your library for a creature" OR o:"search your library for an instant" OR o:"search your library for a sorcery" OR o:"search your library for an artifact" OR o:"search your library for an enchantment")',
+  },
+  {
+    id: 'ramp',
+    label: 'Mana Acceleration',
+    query: '(otag:mana-rock OR otag:mana-dork OR otag:ramp) -o:"exile target" -t:land',
+  },
+  {
+    id: 'fast_mana',
+    label: 'Fast Mana',
+    query: '(otag:fast-mana OR o:"add {C}{C}" OR o:"add two mana" OR o:"add three mana") -t:land',
+  },
+  { id: 'extra_turn', label: 'Extra Turn', query: 'o:"take an extra turn"' },
+  { id: 'draw', label: 'Card Draw', query: 'otag:draw' },
+  { id: 'removal', label: 'Removal', query: 'otag:removal' },
+  { id: 'wipe', label: 'Board Wipe', query: 'otag:board-wipe' },
+  { id: 'counter', label: 'Counterspell', query: 'o:"counter target spell"' },
+  {
+    id: 'protection',
+    label: 'Protection',
+    query: '(o:"hexproof" OR o:"indestructible" OR o:"phase out" OR o:"protection from") -t:creature',
+  },
+  { id: 'fetchland', label: 'Fetchland', query: 'is:fetchland' },
+  { id: 'treasure', label: 'Treasure', query: 'o:"Treasure token"' },
+  { id: 'tokens', label: 'Tokens', query: 'o:"create" o:"token"' },
+];
+
+export function buildScryfallFilterQuery({
+  text = '',
+  manaColors = [],
+  manaMode = 'exact', // 'exact' | 'includes' | 'within'
+  multicolorOnly = false,
+  cardType = 'all',
+  mechanic = 'all',
+} = {}) {
+  const parts = [];
+  const trimmed = text.trim();
+  if (trimmed) parts.push(trimmed);
+
+  const hasColorless = manaColors.includes('C');
+  const wubrg = ['W', 'U', 'B', 'R', 'G'].filter((c) => manaColors.includes(c));
+  if (hasColorless) {
+    parts.push('id=c');
+  } else if (wubrg.length > 0) {
+    const code = wubrg.join('').toLowerCase();
+    const op = manaMode === 'within' ? '<=' : manaMode === 'includes' ? '>=' : '=';
+    parts.push(`id${op}${code}`);
+  }
+  if (multicolorOnly && !hasColorless) {
+    parts.push('id>=2');
+  }
+
+  if (cardType && cardType !== 'all') {
+    parts.push(`t:${cardType}`);
+  }
+
+  const mech = MECHANIC_FILTERS.find((m) => m.id === mechanic);
+  if (mech?.query) {
+    parts.push(mech.query);
+  }
+
+  if (parts.length === 0) return '';
+  parts.push('game:paper');
+  return parts.join(' ');
+}
+
+export function cardMatchesLocalFilters(
+  card,
+  { text = '', manaColors = [], manaMode = 'exact', multicolorOnly = false, cardType = 'all', mechanic = 'all' } = {}
+) {
+  if (!card) return false;
+  const trimmed = text.trim().toLowerCase();
+  if (trimmed) {
+    const hay = `${card.name || ''} ${card.typeLine || ''} ${card.oracleText || ''}`.toLowerCase();
+    if (!hay.includes(trimmed)) return false;
+  }
+
+  const id = Array.isArray(card.colorIdentity) ? card.colorIdentity : [];
+  const hasColorless = manaColors.includes('C');
+  const wubrg = ['W', 'U', 'B', 'R', 'G'].filter((c) => manaColors.includes(c));
+  if (hasColorless) {
+    if (id.length > 0) return false;
+  } else if (wubrg.length > 0) {
+    if (manaMode === 'within') {
+      if (!id.every((c) => wubrg.includes(c))) return false;
+    } else if (manaMode === 'includes') {
+      if (!wubrg.every((c) => id.includes(c))) return false;
+    } else {
+      if (id.length !== wubrg.length || !wubrg.every((c) => id.includes(c))) return false;
+    }
+  }
+  if (multicolorOnly && !hasColorless && id.length < 2) return false;
+
+  if (cardType && cardType !== 'all') {
+    if (!String(card.typeLine || '').toLowerCase().includes(cardType)) return false;
+  }
+
+  if (mechanic && mechanic !== 'all') {
+    const oracle = String(card.oracleText || '').toLowerCase();
+    const type = String(card.typeLine || '').toLowerCase();
+    const rules = {
+      gamechanger: () => CURATED_STAPLE_NAMES.some((n) => n.toLowerCase() === String(card.name || '').toLowerCase()),
+      tutor: () => /search your library for (a|an) (card|creature|instant|sorcery|artifact|enchantment)/.test(oracle),
+      ramp: () => !type.includes('land') && (/add \{[wubrgc]\}/.test(oracle) || oracle.includes('search your library for a basic') || oracle.includes('mana of any color')),
+      fast_mana: () => !type.includes('land') && (/add \{c\}\{c\}/.test(oracle) || oracle.includes('add two mana') || oracle.includes('add three mana')),
+      extra_turn: () => oracle.includes('extra turn'),
+      draw: () => /draw (a|two|three|cards)/.test(oracle),
+      removal: () => /destroy target|exile target|deals \d+ damage to target/.test(oracle),
+      wipe: () => /destroy all|exile all|each creature gets -|return all/.test(oracle),
+      counter: () => oracle.includes('counter target spell'),
+      protection: () => !type.includes('creature') && /(hexproof|indestructible|phase out|protection from)/.test(oracle),
+      fetchland: () => type.includes('land') && oracle.includes('search your library'),
+      treasure: () => oracle.includes('treasure token'),
+      tokens: () => oracle.includes('create') && oracle.includes('token'),
+    };
+    if (rules[mechanic] && !rules[mechanic]()) return false;
+  }
+  return true;
+}
+
+let STAPLES_CACHE = null;
+
+export async function fetchCuratedStaples(signal) {
+  if (STAPLES_CACHE?.length) return STAPLES_CACHE;
+  const list = await searchScryfallCards(CURATED_STAPLES_QUERY, signal);
+  if (list.length > 0) {
+    STAPLES_CACHE = list;
+  }
+  return list;
 }
 
 export function parseManaCost(cost = '') {

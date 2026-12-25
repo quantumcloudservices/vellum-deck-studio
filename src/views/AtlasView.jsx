@@ -13,20 +13,46 @@ import {
   Minus,
   Upload,
   GripVertical,
+  ShoppingBag,
+  PackageCheck,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
 import { ManaCost } from '../components/ManaSymbols.jsx';
-import { formatUSD, parseDecklistText } from '../services/scryfall.js';
+import { AtlasImportModal } from '../components/atlas/AtlasImportModal.jsx';
+import { formatUSD } from '../services/scryfall.js';
 import {
   assignAtlasSlotCodes,
   ATLAS_CATEGORIES,
   ATLAS_MARK_PALETTE,
   ATLAS_MARK_STYLES,
   computeAtlasMetrics,
+  getAtlasEntryPrice,
   openAtlasSlipSheet,
   suggestAtlasDeckMark,
 } from '../services/atlasEngine.js';
+
+function lookupOwnedQty(ownedMap, name) {
+  if (!ownedMap || !name) return 0;
+  if (ownedMap[name] !== undefined) return Number(ownedMap[name]) || 0;
+  const low = name.toLowerCase();
+  for (const [k, v] of Object.entries(ownedMap)) {
+    if (k.toLowerCase() === low) return Number(v) || 0;
+  }
+  return 0;
+}
+
+function formatPrintMeta(entry) {
+  if (!entry) return '';
+  const bits = [];
+  if (entry.set) {
+    bits.push(entry.collectorNumber ? `${entry.set} #${entry.collectorNumber}` : entry.set);
+  }
+  if (entry.treatment) bits.push(entry.treatment);
+  if (entry.finish === 'etched') bits.push('Etched');
+  else if (entry.finish === 'foil' || entry.foil) bits.push('Foil');
+  return bits.join(' · ');
+}
 
 function SleeveEdgeMarks({ decks = [], size = 'md' }) {
   if (!decks.length) {
@@ -65,7 +91,13 @@ export function AtlasView({
   atlasPool = [],
   atlasDecks = [],
   atlasLoadedState = {},
+  ownedMap = {},
+  wishlist = [],
+  scryfallCache = {},
   getCard,
+  onCacheCards,
+  onAddToWishlist,
+  onAddMissingToWishlist,
   onOpenAddPoolCard,
   onOpenAddCoreCard,
   onUpdatePoolEntry,
@@ -79,6 +111,7 @@ export function AtlasView({
   onPromoteCoreToPool,
   onDemotePoolToCore,
   onImportAtlasDeckCards,
+  onImportAtlasBundle,
   onSetLoadedLocation,
   onReturnDeckToPool,
   onPlaytestAtlasDeck,
@@ -97,9 +130,7 @@ export function AtlasView({
   const [pullChecked, setPullChecked] = useState({});
   const [hoverPreview, setHoverPreview] = useState(null);
   const [dragZone, setDragZone] = useState(null); // 'core' | 'pool' | null
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [importText, setImportText] = useState('');
-  const [importAddCollection, setImportAddCollection] = useState(true);
+  const [importModalState, setImportModalState] = useState({ open: false, initialDeckId: null });
 
   const metrics = useMemo(
     () => computeAtlasMetrics(atlasPool, atlasDecks, getCard),
@@ -156,23 +187,39 @@ export function AtlasView({
     if (!ok) onNotify?.('Pop-up blocked — allow pop-ups to open printable slips.');
   };
 
-  const activeDeckPoolNames = new Set((activeDeck?.poolCards || []).map((c) => c.name));
-  const globalPoolNameSet = useMemo(() => new Set(atlasPool.map((p) => p.name.toLowerCase())), [atlasPool]);
-  const parsedImport = useMemo(() => {
-    if (!showImportModal || !importText.trim()) return { core: [], pool: [] };
-    const entries = parseDecklistText(importText);
-    const core = [];
-    const pool = [];
-    for (const e of entries) {
-      if (globalPoolNameSet.has(e.name.toLowerCase())) {
-        const canonical = atlasPool.find((p) => p.name.toLowerCase() === e.name.toLowerCase())?.name || e.name;
-        pool.push({ name: canonical, qty: e.qty || 1 });
-      } else {
-        core.push({ name: e.name, qty: e.qty || 1 });
+  const wishlistLower = useMemo(
+    () => new Set(wishlist.map((w) => String(w.name || '').toLowerCase())),
+    [wishlist]
+  );
+
+  const activeDeckOwnership = useMemo(() => {
+    const core = activeDeck?.coreCards || [];
+    let ownedCoreCopies = 0;
+    let totalCoreCopies = 0;
+    const missing = [];
+    for (const c of core) {
+      const need = Math.max(1, Number(c.qty) || 1);
+      const owned = lookupOwnedQty(ownedMap, c.name);
+      totalCoreCopies += need;
+      ownedCoreCopies += Math.min(need, owned);
+      if (owned < need) {
+        missing.push({
+          name: c.name,
+          qty: need - owned,
+          onBuyList: wishlistLower.has(c.name.toLowerCase()),
+        });
       }
     }
-    return { core, pool };
-  }, [showImportModal, importText, globalPoolNameSet, atlasPool]);
+    const unboughtMissing = missing.filter((m) => !m.onBuyList);
+    return { ownedCoreCopies, totalCoreCopies, missing, unboughtMissing };
+  }, [activeDeck, ownedMap, wishlistLower]);
+
+  const activeDeckPoolNames = new Set((activeDeck?.poolCards || []).map((c) => c.name));
+  const globalPoolByName = useMemo(() => {
+    const map = new Map();
+    for (const p of atlasPool) map.set(p.name, p);
+    return map;
+  }, [atlasPool]);
 
   const handleDropToPool = (e) => {
     e.preventDefault();
@@ -209,18 +256,26 @@ export function AtlasView({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-5">
         <div>
-          <div className="inline-flex items-center gap-1.5 font-mono-num text-[10.5px] uppercase tracking-[0.12em] text-[#d8a962] mb-1">
-            <Compass className="w-3.5 h-3.5" />
-            Independent Shared-Staple System
-          </div>
           <h1 className="text-[26px] sm:text-[32px] md:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08]">
             Atlas
           </h1>
           <p className="text-[14px] text-[var(--ink-secondary)] mt-1.5 max-w-2xl">
-            Own one copy of tutors, fast mana, and game changers in your Global Pool — combine them with independent Core decks using simple sleeve dots or lines.
+            Keep 1 shared copy of tutors, fast mana, and game changers in your Global Pool — every Atlas deck pairs its own independent Core cards with staples grabbed from that pool.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubTab('guide')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-[12.5px] font-medium cursor-pointer transition-colors ${
+              subTab === 'guide'
+                ? 'border-[var(--ink)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                : 'border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)]'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            Learn How It Works
+          </button>
           <button
             type="button"
             onClick={handlePrintSlips}
@@ -228,6 +283,14 @@ export function AtlasView({
           >
             <Printer className="w-3.5 h-3.5" />
             Print Slips
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportModalState({ open: true, initialDeckId: null })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import Deck
           </button>
           <button
             type="button"
@@ -276,11 +339,11 @@ export function AtlasView({
       </div>
 
       {/* Sub-Tabs */}
-      <div className="inline-flex p-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] gap-1">
+      <div className="inline-flex flex-wrap p-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] gap-1">
         {[
           ['pool', `Global Pool (${atlasPool.length})`],
           ['decks', `Atlas Decks (${atlasDecks.length})`],
-          ['guide', 'Sleeve Marking Guide'],
+          ['guide', 'Learn Atlas'],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -376,11 +439,35 @@ export function AtlasView({
                             <CardArtwork card={card} variant="thumb" className="w-8 h-11 rounded-[4px] border border-[var(--line)] shrink-0" />
                             <div className="min-w-0">
                               <div className="text-[13px] font-medium truncate">{entry.name}</div>
-                              <div className="flex items-center gap-1.5 mt-0.5">
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 {card?.manaCost && <ManaCost cost={card.manaCost} size="xs" />}
                                 <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
-                                  ×{entry.qty || 1} owned
+                                  1× shared
                                 </span>
+                                {formatPrintMeta(entry) && (
+                                  <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
+                                    {formatPrintMeta(entry)}
+                                  </span>
+                                )}
+                                {lookupOwnedQty(ownedMap, entry.name) > 0 ? (
+                                  <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] text-[var(--positive)]">
+                                    <PackageCheck className="w-2.5 h-2.5" />
+                                    In vault
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (!wishlistLower.has(entry.name.toLowerCase())) {
+                                        onAddToWishlist?.(entry.name, 1);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] text-[var(--warning)] hover:underline cursor-pointer"
+                                  >
+                                    {wishlistLower.has(entry.name.toLowerCase()) ? 'On Buy List' : 'Not in vault · + Buy List'}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -423,10 +510,10 @@ export function AtlasView({
                           </select>
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono-num text-[12px] whitespace-nowrap">
-                          <div>{formatUSD(card?.usd || 0)}</div>
-                          {usedBy.length > (entry.qty || 1) && (
+                          <div>{formatUSD(getAtlasEntryPrice(entry, card))}</div>
+                          {usedBy.length > 1 && (
                             <div className="text-[10px] text-[var(--positive)]">
-                              saves {formatUSD((usedBy.length - (entry.qty || 1)) * (card?.usd || 0))}
+                              saves {formatUSD((usedBy.length - 1) * getAtlasEntryPrice(entry, card))}
                             </div>
                           )}
                         </td>
@@ -547,12 +634,9 @@ export function AtlasView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setImportText('');
-                      setShowImportModal(true);
-                    }}
+                    onClick={() => setImportModalState({ open: true, initialDeckId: activeDeck.id })}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
-                    title="Paste decklist — auto-splits cards into Core vs Global Pool"
+                    title="Import TXT, CSV, or Excel decklist — sort into Global Pool, Core & Buy List"
                   >
                     <Upload className="w-3 h-3" />
                     Import List
@@ -584,6 +668,44 @@ export function AtlasView({
                 </div>
               </div>
 
+              {/* Non-Destructive Collection Ownership Strip */}
+              {activeDeckOwnership.totalCoreCopies > 0 && (
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeDeckOwnership.missing.length === 0 ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--positive)]">
+                        <PackageCheck className="w-3.5 h-3.5" />
+                        Collection Check: all {activeDeckOwnership.totalCoreCopies} Core copies owned
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
+                        <ShoppingBag className="w-3.5 h-3.5 text-[var(--warning)]" />
+                        Collection Check: <span className="font-mono-num">{activeDeckOwnership.ownedCoreCopies}/{activeDeckOwnership.totalCoreCopies}</span> Core owned ·{' '}
+                        <span className="text-[var(--warning)] font-mono-num">{activeDeckOwnership.missing.length} to acquire</span>
+                      </span>
+                    )}
+                    <span className="text-[11px] text-[var(--ink-muted)] hidden sm:inline">
+                      (check only — nothing is allocated from your vault)
+                    </span>
+                  </div>
+                  {activeDeckOwnership.unboughtMissing.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAddMissingToWishlist?.(
+                          activeDeckOwnership.unboughtMissing.map(({ name, qty }) => ({ name, qty })),
+                          `Atlas: ${activeDeck.name}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-[var(--line-strong)] bg-[var(--bg)] text-[11.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <ShoppingBag className="w-3 h-3" />
+                      Add {activeDeckOwnership.unboughtMissing.length} Missing to Buy List
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 {/* SECTION 1: CORE CARDS (Dedicated to this deck — drag target from Global Pool) */}
                 <section
@@ -602,12 +724,14 @@ export function AtlasView({
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
                     <div>
                       <h3 className="text-[14px] font-semibold">Core Cards</h3>
-                      <p className="text-[11px] text-[var(--ink-muted)]">Dedicated to {activeDeck.name} · drag right to share in Global Pool</p>
+                      <p className="text-[11px] text-[var(--ink-muted)]">
+                        Independent to {activeDeck.name} (other decks keep their own copy) · drag right to share
+                      </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => onOpenAddCoreCard(activeDeck.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-3 h-3" />
                       Add Core
@@ -637,7 +761,53 @@ export function AtlasView({
                             <div className="flex items-center gap-1.5 min-w-0 cursor-pointer" onClick={() => onInspectCard?.(c.name)}>
                               <GripVertical className="w-3 h-3 text-[var(--ink-muted)] shrink-0" />
                               <CardArtwork card={card} variant="thumb" className="w-6 h-8 rounded-[3px] shrink-0" />
-                              <span className="text-[12.5px] font-medium truncate">{c.name}</span>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-medium truncate">{c.name}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                  {formatPrintMeta(c) && (
+                                    <span className="font-mono-num text-[9.5px] text-[var(--ink-muted)]">
+                                      {formatPrintMeta(c)}
+                                    </span>
+                                  )}
+                                  {(() => {
+                                    const need = Math.max(1, Number(c.qty) || 1);
+                                    const owned = lookupOwnedQty(ownedMap, c.name);
+                                    const onWish = wishlistLower.has(c.name.toLowerCase());
+                                    if (owned >= need) {
+                                      return (
+                                        <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--positive-soft)] text-[var(--positive)]">
+                                          <PackageCheck className="w-2.5 h-2.5" />
+                                          Owned ×{owned}
+                                        </span>
+                                      );
+                                    }
+                                    return (
+                                      <>
+                                        <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)]">
+                                          {owned > 0 ? `Own ${owned}/${need}` : 'Need to acquire'}
+                                        </span>
+                                        {onWish ? (
+                                          <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] text-[var(--positive)]">
+                                            <Check className="w-2.5 h-2.5" />
+                                            On Buy List
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onAddToWishlist?.(c.name, need - owned);
+                                            }}
+                                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[var(--line-strong)] bg-[var(--surface)] font-mono-num text-[9.5px] text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                                          >
+                                            + Buy List
+                                          </button>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -688,10 +858,10 @@ export function AtlasView({
                     <div>
                       <h3 className="text-[14px] font-semibold inline-flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-[#d8a962]" />
-                        Global Pool Cards
+                        Grabbed from Global Pool
                       </h3>
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Pull checklist sorted by binder slot ({sortedPullList.length} linked)
+                        1× shared staples sorted by binder slot ({sortedPullList.length} linked)
                       </p>
                     </div>
                     {sortedPullList.length > 0 && (
@@ -747,12 +917,17 @@ export function AtlasView({
                                 {slotMap[pc.name] || 'A-00'}
                               </span>
                               <span
-                                className="text-[12.5px] font-medium truncate"
+                                className="min-w-0 flex flex-col"
                                 onMouseEnter={(e) => setHoverPreview({ card, name: pc.name, x: e.clientX, y: e.clientY })}
                                 onMouseMove={(e) => setHoverPreview((p) => (p ? { ...p, x: e.clientX, y: e.clientY } : null))}
                                 onMouseLeave={() => setHoverPreview(null)}
                               >
-                                {pc.name}
+                                <span className="text-[12.5px] font-medium truncate">{pc.name}</span>
+                                {formatPrintMeta(globalPoolByName.get(pc.name)) && (
+                                  <span className="font-mono-num text-[9.5px] text-[var(--ink-muted)] truncate">
+                                    {formatPrintMeta(globalPoolByName.get(pc.name))}
+                                  </span>
+                                )}
                               </span>
                             </button>
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -827,63 +1002,276 @@ export function AtlasView({
         </div>
       )}
 
-      {/* === TAB 3: SLEEVE MARKING GUIDE === */}
-      {subTab === 'guide' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
-            <h2 className="text-[16px] font-semibold">How Simple Edge Marking Works</h2>
-            <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed max-w-3xl">
-              Put every <strong>Global Pool</strong> card in a clear perfect-fit inner sleeve. Along the <strong>top edge</strong> of the inner sleeve (hidden safely inside outer sleeves or visible when fanned in your binder), mark one tiny <strong>Dot</strong> or short vertical <strong>Line</strong> for each Atlas deck that uses it. When packing up, you know every card’s home in seconds.
-            </p>
-            {/* Visual Inner-Sleeve Example */}
-            <div className="inline-flex flex-col items-center gap-2 p-4 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60">
-              <div className="w-44 h-12 rounded-t-xl border-x-2 border-t-2 border-[var(--line-strong)] bg-[var(--surface)] flex items-center justify-center gap-2.5">
-                {(atlasDecks.length ? atlasDecks.slice(0, 6) : ATLAS_MARK_PALETTE.slice(0, 4).map((c, i) => ({ id: i, color: c.hex, markStyle: i % 2 === 0 ? 'dot' : 'line' }))).map((d) =>
-                  d.markStyle === 'line' ? (
-                    <span key={d.id} className="w-[6px] h-5 rounded-[2px] border border-black/30" style={{ backgroundColor: d.color }} />
-                  ) : (
-                    <span key={d.id} className="w-3.5 h-3.5 rounded-full border border-black/30" style={{ backgroundColor: d.color }} />
-                  )
-                )}
+      {/* === TAB 3: LEARN ATLAS & VISUAL GUIDE === */}
+      {subTab === 'guide' && (() => {
+        const exampleDecks = atlasDecks.length >= 2
+          ? atlasDecks.slice(0, 4).map((d, i) => ({
+              id: d.id,
+              name: d.name,
+              color: d.color || ATLAS_MARK_PALETTE[i % ATLAS_MARK_PALETTE.length].hex,
+              markStyle: d.markStyle || (i % 2 === 0 ? 'dot' : 'line'),
+            }))
+          : [
+              { id: 'ex-1', name: 'Alela Faeries', color: '#4d82c4', markStyle: 'dot' },
+              { id: 'ex-2', name: 'Etali Ramp', color: '#cf6d66', markStyle: 'line' },
+              { id: 'ex-3', name: 'Lathril Elves', color: '#5fa87c', markStyle: 'dot' },
+            ];
+        return (
+          <div className="space-y-6">
+            {/* Before vs After Visual Comparison */}
+            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-[19px] font-semibold tracking-[-0.02em]">Why use Atlas?</h2>
+                <p className="text-[13.5px] text-[var(--ink-secondary)] leading-relaxed max-w-3xl">
+                  Instead of buying three copies of the same expensive staple for three decks, keep <strong>one physical copy</strong> in your <strong>Global Pool</strong> binder and tag its inner sleeve with tiny color marks. Every deck keeps its own Core cards separate.
+                </p>
               </div>
-              <span className="font-mono-num text-[10px] text-[var(--ink-muted)] uppercase tracking-[0.08em]">
-                Top Edge of Inner Sleeve (Dots or Lines)
-              </span>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {atlasDecks.length === 0 ? (
-              <div className="col-span-full text-[13px] text-[var(--ink-muted)] p-6 text-center border border-dashed border-[var(--line)] rounded-xl">
-                Create Atlas Decks to auto-assign color-coded Dots and Lines here.
-              </div>
-            ) : (
-              atlasDecks.map((d, idx) => (
-                <div key={d.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] flex items-center justify-center shrink-0">
-                      {d.markStyle === 'line' ? (
-                        <span className="w-[6px] h-5 rounded-[2px] border border-black/25" style={{ backgroundColor: d.color }} />
-                      ) : (
-                        <span className="w-3.5 h-3.5 rounded-full border border-black/25" style={{ backgroundColor: d.color }} />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-semibold truncate">{d.name}</div>
-                      <div className="font-mono-num text-[10.5px] text-[var(--ink-muted)]">
-                        Pos {idx + 1} · {d.markStyle === 'line' ? 'Line' : 'Dot'} · {(d.poolCards || []).length} shared
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {/* Without Atlas */}
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[var(--ink)]">Without Atlas</span>
+                    <span className="font-mono-num text-[11px] px-2 py-0.5 rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
+                      3 copies · $126*
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    {['Deck A', 'Deck B', 'Deck C'].map((label) => (
+                      <div key={label} className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-2.5 space-y-1">
+                        <div className="text-[11px] font-medium text-[var(--ink-secondary)]">{label}</div>
+                        <div className="text-[11.5px] font-semibold text-[var(--ink)] leading-tight">Rhystic Study</div>
+                        <div className="font-mono-num text-[10.5px] text-[var(--ink-muted)]">$42 copy</div>
                       </div>
+                    ))}
+                  </div>
+                  <p className="text-[11.5px] text-[var(--ink-muted)]">
+                    Repeated staples eat up your budget every time you build a new deck.
+                  </p>
+                </div>
+
+                {/* With Atlas */}
+                <div className="rounded-xl border border-[var(--positive)]/40 bg-[var(--positive-soft)]/30 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[var(--ink)]">With Atlas</span>
+                    <span className="font-mono-num text-[11px] px-2 py-0.5 rounded-full bg-[var(--positive-soft)] text-[var(--positive)]">
+                      1 copy · $42* (Save $84)
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2.5 text-center shrink-0 min-w-[122px]">
+                      <div className="flex items-center justify-center gap-1.5 mb-1.5">
+                        {exampleDecks.slice(0, 3).map((d) =>
+                          d.markStyle === 'line' ? (
+                            <span key={d.id} className="w-[5px] h-3.5 rounded-[2px]" style={{ backgroundColor: d.color }} />
+                          ) : (
+                            <span key={d.id} className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                          )
+                        )}
+                      </div>
+                      <div className="text-[12px] font-semibold text-[var(--ink)]">Rhystic Study</div>
+                      <div className="font-mono-num text-[10px] text-[var(--ink-muted)]">Global Pool · 1×</div>
+                    </div>
+                    <div className="flex flex-wrap sm:flex-col gap-1.5 flex-1 justify-center">
+                      {exampleDecks.slice(0, 3).map((d) => (
+                        <div key={d.id} className="inline-flex items-center gap-2 text-[11.5px] text-[var(--ink-secondary)]">
+                          {d.markStyle === 'line' ? (
+                            <span className="w-[5px] h-3 rounded-[2px] shrink-0" style={{ backgroundColor: d.color }} />
+                          ) : (
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: d.color }} />
+                          )}
+                          <span className="truncate">{d.name}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  <span className="font-mono-num text-[10px] uppercase text-[var(--ink-muted)]">
-                    {ATLAS_MARK_PALETTE.find((c) => c.hex.toLowerCase() === String(d.color || '').toLowerCase())?.label || d.color}
-                  </span>
+                  <p className="text-[11.5px] text-[var(--ink-muted)]">
+                    *Illustrative example. Your real live estimate shows in the <strong>Est. Savings</strong> box above.
+                  </p>
                 </div>
-              ))
-            )}
+              </div>
+            </section>
+
+            {/* 4-Step Visual Workflow */}
+            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-4">
+              <h2 className="text-[17px] font-semibold tracking-[-0.02em]">How to set up Atlas in 4 steps</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    step: 'Step 1',
+                    title: 'Build your Global Pool',
+                    desc: 'Add cards you use in 2+ decks (tutors, fast mana, fetchlands, staples). Pool cards stay separate from regular Decks.',
+                  },
+                  {
+                    step: 'Step 2',
+                    title: 'Split each Atlas Deck',
+                    desc: 'Each deck has two buckets: Core Cards unique to that deck, and linked Global Pool cards pulled when you play.',
+                  },
+                  {
+                    step: 'Step 3',
+                    title: 'Mark the inner sleeve',
+                    desc: 'Put each Global Pool card in a clear inner sleeve and place one tiny Dot or vertical Line per deck on its top edge.',
+                  },
+                  {
+                    step: 'Step 4',
+                    title: 'Swap in ~60 seconds',
+                    desc: 'Use the deck pull list to grab every card wearing that deck’s color mark. After the game, return marked cards to the Pool.',
+                  },
+                ].map((s) => (
+                  <div key={s.step} className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/55 p-4 space-y-1.5">
+                    <div className="font-mono-num text-[10.5px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                      {s.step}
+                    </div>
+                    <div className="text-[13.5px] font-semibold text-[var(--ink)]">{s.title}</div>
+                    <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">{s.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Visual Inner-Sleeve Edge Diagram (Card Anatomy) */}
+            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Visual example: marking inner sleeves</h2>
+                <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed max-w-3xl">
+                  Marks go on the <strong>clear perfect-fit inner sleeve</strong> — never on the card itself. Keep marks along the <strong>top edge</strong> so they hide cleanly inside opaque outer sleeves during play, yet remain readable when fanned inside your binder.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[
+                  {
+                    label: 'Dot mark (1 deck)',
+                    card: 'Vampiric Tutor',
+                    caption: 'Used only by the first deck — one clean color dot.',
+                    marks: [exampleDecks[0]],
+                  },
+                  {
+                    label: 'Line mark (1 deck)',
+                    card: 'Arcane Signet',
+                    caption: 'Vertical line helps distinguish decks without needing extra colors.',
+                    marks: [exampleDecks[1]],
+                  },
+                  {
+                    label: 'Shared staple (3 decks)',
+                    card: 'Sol Ring',
+                    caption: 'Three marks side by side — pull it whenever any of those decks plays.',
+                    marks: exampleDecks.slice(0, 3),
+                  },
+                ].map((ex) => (
+                  <div key={ex.label} className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 p-4 flex flex-col items-center text-center gap-3">
+                    <div className="w-[152px] rounded-xl border-2 border-[var(--line-strong)] bg-[var(--surface)] overflow-hidden">
+                      {/* Top Inner-Sleeve Edge Strip */}
+                      <div className="h-9 border-b border-dashed border-[var(--line-strong)] bg-[var(--surface-subtle)] flex items-center justify-center gap-2.5 px-2">
+                        {ex.marks.map((m) =>
+                          m.markStyle === 'line' ? (
+                            <span
+                              key={m.id}
+                              className="w-[6px] h-5 rounded-[2px] border border-black/30"
+                              style={{ backgroundColor: m.color }}
+                              title={m.name}
+                            />
+                          ) : (
+                            <span
+                              key={m.id}
+                              className="w-3.5 h-3.5 rounded-full border border-black/30"
+                              style={{ backgroundColor: m.color }}
+                              title={m.name}
+                            />
+                          )
+                        )}
+                      </div>
+                      {/* Card Body Representation */}
+                      <div className="px-3 py-4 space-y-1.5">
+                        <div className="text-[12px] font-semibold text-[var(--ink)]">{ex.card}</div>
+                        <div className="h-8 rounded border border-[var(--line)] bg-[var(--bg)]/70 flex items-center justify-center font-mono-num text-[9.5px] text-[var(--ink-muted)]">
+                          Inner sleeve only
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[12.5px] font-semibold text-[var(--ink)]">{ex.label}</div>
+                      <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">{ex.caption}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 px-4 py-3 text-[12px] text-[var(--ink-secondary)] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-[var(--ink)]">Pro tip:</strong> Use the same sleeve brand and color across all your Atlas decks so pulling cards between decks takes seconds and stays tournament-consistent.
+                </span>
+                <button
+                  type="button"
+                  onClick={handlePrintSlips}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
+                >
+                  <Printer className="w-3 h-3" />
+                  Print Binder Slips
+                </button>
+              </div>
+            </section>
+
+            {/* Your Auto-Assigned Deck Marks */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[16px] font-semibold tracking-[-0.02em]">
+                  Your deck mark legend
+                </h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenAddPoolCard}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Pool Staple
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenCreate}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium hover:opacity-90 cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    New Atlas Deck
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {atlasDecks.length === 0 ? (
+                  <div className="col-span-full text-[13px] text-[var(--ink-muted)] p-6 text-center border border-dashed border-[var(--line)] rounded-xl">
+                    Create your first Atlas Deck above — Vellum will automatically assign a distinct color Dot or Line here.
+                  </div>
+                ) : (
+                  atlasDecks.map((d, idx) => (
+                    <div key={d.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] flex items-center justify-center shrink-0">
+                          {d.markStyle === 'line' ? (
+                            <span className="w-[6px] h-5 rounded-[2px] border border-black/25" style={{ backgroundColor: d.color }} />
+                          ) : (
+                            <span className="w-3.5 h-3.5 rounded-full border border-black/25" style={{ backgroundColor: d.color }} />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold truncate">{d.name}</div>
+                          <div className="font-mono-num text-[10.5px] text-[var(--ink-muted)]">
+                            Pos {idx + 1} · {d.markStyle === 'line' ? 'Line' : 'Dot'} · {(d.poolCards || []).length} shared
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-mono-num text-[10px] uppercase text-[var(--ink-muted)]">
+                        {ATLAS_MARK_PALETTE.find((c) => c.hex.toLowerCase() === String(d.color || '').toLowerCase())?.label || d.color}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Create Atlas Deck Modal */}
       {showCreateDeck && (
@@ -995,68 +1383,27 @@ export function AtlasView({
         </div>
       )}
 
-      {/* Atlas Deck Import Modal (Auto-Splits Core vs Global Pool) */}
-      {showImportModal && activeDeck && (
-        <div
-          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px]"
-          onClick={() => setShowImportModal(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-modal w-full max-w-lg rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] p-5 space-y-4"
-            style={{ boxShadow: 'var(--shadow-float)' }}
-          >
-            <div>
-              <h3 className="text-[17px] font-semibold">Import Decklist into {activeDeck.name}</h3>
-              <p className="text-[12px] text-[var(--ink-muted)] mt-0.5">
-                Cards already in your <strong>Global Pool</strong> auto-link as shared staples; everything else goes into <strong>Core Cards</strong>.
-              </p>
-            </div>
-            <textarea
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              rows={8}
-              placeholder={'1 Sol Ring\n1 Rhystic Study\n1 Arcane Signet\n1 Counterspell'}
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg)] border border-[var(--line-strong)] font-mono-num text-[12px]"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <span className="font-mono-num text-[var(--ink-secondary)]">
-                Detected: <strong className="text-[var(--ink)]">{parsedImport.core.length} Core</strong> ·{' '}
-                <strong className="text-[#d8a962]">{parsedImport.pool.length} from Global Pool</strong>
-              </span>
-              <label className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={importAddCollection}
-                  onChange={(e) => setImportAddCollection(e.target.checked)}
-                  className="rounded accent-[#d8a962]"
-                />
-                Sync Core to Collection
-              </label>
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--line)]">
-              <button
-                type="button"
-                onClick={() => setShowImportModal(false)}
-                className="px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={parsedImport.core.length === 0 && parsedImport.pool.length === 0}
-                onClick={() => {
-                  onImportAtlasDeckCards?.(activeDeck.id, parsedImport, importAddCollection);
-                  setShowImportModal(false);
-                }}
-                className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer"
-              >
-                Import &amp; Auto-Split
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Multi-Format Atlas Import & Review Window */}
+      <AtlasImportModal
+        open={importModalState.open}
+        initialDeckId={importModalState.initialDeckId}
+        atlasDecks={atlasDecks}
+        atlasPool={atlasPool}
+        ownedMap={ownedMap}
+        wishlist={wishlist}
+        getCard={getCard}
+        scryfallCache={scryfallCache}
+        onClose={() => setImportModalState({ open: false, initialDeckId: null })}
+        onCacheCards={onCacheCards}
+        onImportBundle={(bundle) => {
+          const id = onImportAtlasBundle?.(bundle);
+          if (id) {
+            setSelectedDeckId(id);
+            setSubTab('decks');
+          }
+        }}
+        onNotify={onNotify}
+      />
 
       <CardHoverPreview preview={hoverPreview} />
     </div>

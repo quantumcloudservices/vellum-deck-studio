@@ -42,22 +42,32 @@ export function getExternalLinks(card) {
     .trim()
     .replace(/\s+/g, '-');
   const pu = card?.purchaseUris || {};
+  const tcgExact = safeHttpUrl(pu.tcgplayer, '');
+  const ckExact = safeHttpUrl(pu.cardkingdom, '');
+  const cmExact = safeHttpUrl(pu.cardmarket, '');
+  const chExact = safeHttpUrl(pu.cardhoarder, '');
   return {
     edhrec: `https://edhrec.com/cards/${slug}`,
     spellbook: `https://commanderspellbook.com/search/?q=${enc}`,
-    tcgplayer: safeHttpUrl(
-      pu.tcgplayer,
-      `https://www.tcgplayer.com/search/magic/product?productLineName=magic&q=${enc}&view=grid`
-    ),
-    cardkingdom: safeHttpUrl(
-      pu.cardkingdom,
-      `https://www.cardkingdom.com/catalog/search?search=header&filter[name]=${enc}`
-    ),
-    cardmarket: safeHttpUrl(
-      pu.cardmarket,
-      `https://www.cardmarket.com/en/Magic/Products/Search?searchString=${enc}`
-    ),
+    tcgplayer:
+      tcgExact ||
+      `https://www.tcgplayer.com/search/magic/product?productLineName=magic&q=${enc}&view=grid`,
+    cardkingdom:
+      ckExact ||
+      `https://www.cardkingdom.com/catalog/search?search=header&filter[name]=${enc}`,
+    cardmarket:
+      cmExact ||
+      `https://www.cardmarket.com/en/Magic/Products/Search?searchString=${enc}`,
+    cardhoarder:
+      chExact ||
+      `https://www.cardhoarder.com/cards?data[search]=${enc}`,
     scryfall: safeHttpUrl(card?.scryfallUri, `https://scryfall.com/search?q=!"${enc}"`),
+    exactPrint: {
+      tcgplayer: Boolean(tcgExact),
+      cardkingdom: Boolean(ckExact),
+      cardmarket: Boolean(cmExact),
+      cardhoarder: Boolean(chExact),
+    },
   };
 }
 

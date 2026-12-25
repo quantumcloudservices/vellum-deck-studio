@@ -22,6 +22,7 @@ import {
   MessageSquarePlus,
   Users,
   ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import {
   CARD_CATALOG,
@@ -33,6 +34,7 @@ import {
 import {
   downloadTextFile,
   fetchCardPrintBySet,
+  getPrintTreatmentLabel,
   hydrateCardsFromScryfall,
   loadLastPricesSyncedAt,
   loadScryfallCache,
@@ -44,6 +46,8 @@ import { CardInspectorModal } from './components/CardInspectorModal.jsx';
 import { AddCardModal } from './components/AddCardModal.jsx';
 import { ImportExportModal } from './components/ImportExportModal.jsx';
 import { CommandPalette } from './components/CommandPalette.jsx';
+import { UpdatesModal } from './components/UpdatesModal.jsx';
+import { APP_VERSION } from './data/changelog.js';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import {
   buildVaultBackup,
@@ -112,16 +116,16 @@ function loadPersistedState() {
 }
 
 const NAV_ITEMS = [
-  { id: 'overview', label: 'Overview', short: 'Home', desc: 'Vault summary & recent activity', icon: LayoutDashboard },
-  { id: 'collection', label: 'Collection', short: 'Vault', desc: 'Cards, binders & progress', icon: Library },
-  { id: 'scanner', label: 'Scanner', short: 'Scan', desc: 'Camera & photo OCR import', icon: ScanLine },
-  { id: 'decks', label: 'Decks', short: 'Decks', desc: 'Build lists, coach & proxies', icon: Layers },
-  { id: 'atlas', label: 'Atlas', short: 'Atlas', desc: 'Shared staple pool', icon: Compass },
-  { id: 'smartbrew', label: 'Smart Brew', short: 'Brew', desc: 'Prompt-to-deck builder', icon: Wand2 },
-  { id: 'playtest', label: 'Playtest', short: 'Play', desc: 'Bot & online PvP arena', icon: Play },
-  { id: 'tradelist', label: 'Trade List', short: 'Trade', desc: 'Shareable trade binders', icon: Share2 },
-  { id: 'buylist', label: 'Buy List', short: 'Buy', desc: 'Missing cards & prices', icon: ShoppingBag },
-  { id: 'community', label: 'Community', short: 'Social', desc: 'Friends, chat & trades', icon: Users },
+  { id: 'overview', label: 'Overview', short: 'Home', desc: 'Vault summary & recent activity', tip: 'Track total collection value, deck progress, color balance, and recent activity in one view.', icon: LayoutDashboard },
+  { id: 'collection', label: 'Collection', short: 'Vault', desc: 'Cards, binders & progress', tip: 'Catalog owned cards by binder, foil finish, condition, and set completion with CSV/XLSX import.', icon: Library },
+  { id: 'scanner', label: 'Scanner', short: 'Scan', desc: 'Camera & photo OCR import', tip: 'Scan physical cards with your camera or photos directly into your collection, deck, or price check.', icon: ScanLine },
+  { id: 'decks', label: 'Decks', short: 'Decks', desc: 'Build lists, coach & proxies', tip: 'Build Commander or 60-card decks with live curve math, legality checks, Builder Coach, and proxy sheets.', icon: Layers },
+  { id: 'atlas', label: 'Atlas', short: 'Atlas', desc: 'Shared staple pool', tip: 'Own one copy of expensive staples in a Global Pool and share them across decks using sleeve marks.', icon: Compass },
+  { id: 'smartbrew', label: 'Smart Brew', short: 'Brew', desc: 'Prompt-to-deck builder', tip: 'Describe a strategy, colors, or budget and generate a playable deck idea powered by Scryfall.', icon: Wand2 },
+  { id: 'playtest', label: 'Playtest', short: 'Play', desc: 'Bot & online PvP arena', tip: 'Goldfish solo, battle 1–3 AI bots, or join an online PvP room with real mana rules and combat.', icon: Play },
+  { id: 'tradelist', label: 'Trade List', short: 'Trade', desc: 'Shareable trade binders', tip: 'Bundle tradable binder cards into a clean read-only link you can share with friends or shops.', icon: Share2 },
+  { id: 'buylist', label: 'Buy List', short: 'Buy', desc: 'Missing cards & prices', tip: 'See every missing card across decks plus your wishlist with illustrative vendor comparisons.', icon: ShoppingBag },
+  { id: 'community', label: 'Community', short: 'Social', desc: 'Friends, chat & trades', tip: 'Add friends by email or Friend ID, share decks in a feed, message directly, and trade cards.', icon: Users },
 ];
 
 const MOBILE_PRIMARY_IDS = new Set(['overview', 'collection', 'scanner', 'decks']);
@@ -271,6 +275,23 @@ export default function App() {
     exportLabel: null,
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [hasUnreadUpdates, setHasUnreadUpdates] = useState(() => {
+    try {
+      return localStorage.getItem('vellum_seen_version_v1') !== APP_VERSION;
+    } catch {
+      return false;
+    }
+  });
+  const openUpdates = useCallback(() => {
+    setUpdatesOpen(true);
+    setHasUnreadUpdates(false);
+    try {
+      localStorage.setItem('vellum_seen_version_v1', APP_VERSION);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [toast, setToast] = useState(null);
 
   const notify = useCallback((message) => {
@@ -1122,7 +1143,8 @@ export default function App() {
         imageSmall: live.imageSmall ?? null,
         imageArtCrop: live.imageArtCrop ?? null,
         artist: live.artist ?? null,
-        scryfallUri: live.scryfallUri ?? null,
+        scryfallUri: live.scryfallUri ?? seed.scryfallUri ?? null,
+        purchaseUris: live.purchaseUris ?? seed.purchaseUris ?? null,
       };
     },
     [seedMap, customCatalog, scryfallCache]
@@ -1193,6 +1215,10 @@ export default function App() {
       const foil = Boolean(opts.foil);
       const condition = opts.condition || 'NM';
       const binder = opts.binder || 'Staples';
+      const finish = opts.finish || (foil ? 'foil' : 'nonfoil');
+      const setCode = opts.set || '';
+      const collectorNumber = opts.collectorNumber || '';
+      const treatment = opts.treatment || '';
 
       setCollection((prev) => {
         const idx = prev.findIndex(
@@ -1200,11 +1226,16 @@ export default function App() {
             e.name === name &&
             e.foil === foil &&
             e.condition === condition &&
-            e.binder === binder
+            e.binder === binder &&
+            (!setCode || !e.set || (e.set === setCode && String(e.collectorNumber || '') === String(collectorNumber)))
         );
         if (idx >= 0) {
           const copy = [...prev];
-          copy[idx] = { ...copy[idx], qty: copy[idx].qty + qty };
+          copy[idx] = {
+            ...copy[idx],
+            qty: copy[idx].qty + qty,
+            ...(setCode ? { set: setCode, collectorNumber, finish, treatment } : {}),
+          };
           return copy;
         }
         return [
@@ -1213,8 +1244,10 @@ export default function App() {
             name,
             qty,
             foil,
+            finish,
             condition,
             binder,
+            ...(setCode ? { set: setCode, collectorNumber, treatment } : {}),
             favorite: false,
             addedAt: new Date().toISOString().slice(0, 10),
           },
@@ -1554,15 +1587,30 @@ export default function App() {
 
   // --- Atlas Independent Shared-Staple Mutations ---
   const handleAddToAtlasPool = useCallback(
-    (cardOrName, qty = 1, opts = {}) => {
+    (cardOrName, _qty = 1, opts = {}) => {
       const card = typeof cardOrName === 'string' ? getCard(cardOrName) : cardOrName;
       const name = card?.name || String(cardOrName);
-      const safeQty = Math.max(1, Number(qty) || 1);
+      const alreadyExists = atlasPool.some((p) => p.name === name);
+      const foil = Boolean(opts.foil);
+      const finish = opts.finish || (foil ? 'foil' : 'nonfoil');
+      const setCode = opts.set || card?.set || '';
+      const collectorNumber = opts.collectorNumber || card?.collectorNumber || '';
+      const treatment = opts.treatment || getPrintTreatmentLabel(card) || '';
+      const printPatch = setCode
+        ? { set: setCode, collectorNumber, foil, finish, treatment }
+        : { foil, finish, ...(treatment ? { treatment } : {}) };
+
+      // Global Pool is always strictly 1 shared copy per staple
       setAtlasPool((prev) => {
         const idx = prev.findIndex((p) => p.name === name);
         if (idx >= 0) {
           const copy = [...prev];
-          copy[idx] = { ...copy[idx], qty: Math.max(1, (copy[idx].qty || 1) + (opts.replaceQty ? 0 : safeQty)) };
+          copy[idx] = {
+            ...copy[idx],
+            qty: 1,
+            ...(opts.category ? { category: opts.category } : {}),
+            ...(opts.set || opts.finish !== undefined ? printPatch : {}),
+          };
           return copy;
         }
         return [
@@ -1570,13 +1618,14 @@ export default function App() {
           {
             id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             name,
-            qty: safeQty,
+            qty: 1,
             category: opts.category || suggestAtlasCategory(card),
+            ...printPatch,
             addedAt: new Date().toISOString().slice(0, 10),
           },
         ];
       });
-      if (!opts.skipCollection) {
+      if (!alreadyExists && !opts.skipCollection) {
         const targetBinder = opts.binder || 'Atlas Pool';
         if (targetBinder === 'Atlas Pool') {
           setBinders((prev) =>
@@ -1587,7 +1636,7 @@ export default function App() {
                   {
                     id: 'binder-atlas-pool',
                     name: 'Atlas Pool',
-                    description: 'Shared staples across Atlas decks',
+                    description: 'Shared staples across Atlas decks (1× per staple)',
                     color: '#d8a962',
                     tradable: false,
                   },
@@ -1595,15 +1644,27 @@ export default function App() {
           );
         }
         handleAddCollectionEntry(name, {
-          qty: safeQty,
-          foil: Boolean(opts.foil),
+          qty: 1,
+          foil,
+          finish,
+          set: setCode,
+          collectorNumber,
+          treatment,
           condition: opts.condition || 'NM',
           binder: targetBinder,
         });
       }
-      notify(`Added ${safeQty}× ${name} to Atlas Global Pool`);
+      if (alreadyExists) {
+        notify(
+          opts.set || opts.finish !== undefined
+            ? `Updated print for ${name} in Atlas Global Pool (1× shared staple)`
+            : `${name} is already in Atlas Global Pool (1× shared staple)`
+        );
+      } else {
+        notify(`Added ${name} to Atlas Global Pool (1× shared staple)`);
+      }
     },
-    [getCard, handleAddCollectionEntry, notify]
+    [atlasPool, getCard, handleAddCollectionEntry, notify]
   );
 
   const handleUpdateAtlasPoolEntry = useCallback((name, patch) => {
@@ -1677,23 +1738,44 @@ export default function App() {
 
   const handleAddCoreCardToAtlasDeck = useCallback(
     (atlasDeckId, cardOrName, qty = 1, opts = {}) => {
-      const name = typeof cardOrName === 'string' ? cardOrName : cardOrName?.name;
+      const card = typeof cardOrName === 'string' ? getCard(cardOrName) : cardOrName;
+      const name = card?.name || (typeof cardOrName === 'string' ? cardOrName : '');
       if (!name || !atlasDeckId) return;
       const safeQty = Math.max(1, Number(qty) || 1);
+      const foil = Boolean(opts.foil);
+      const finish = opts.finish || (foil ? 'foil' : 'nonfoil');
+      const setCode = opts.set || card?.set || '';
+      const collectorNumber = opts.collectorNumber || card?.collectorNumber || '';
+      const treatment = opts.treatment || getPrintTreatmentLabel(card) || '';
+      const printPatch = setCode
+        ? { set: setCode, collectorNumber, foil, finish, treatment }
+        : { foil, finish, ...(treatment ? { treatment } : {}) };
+
       setAtlasDecks((prev) =>
         prev.map((d) => {
           if (d.id !== atlasDeckId) return d;
           const idx = (d.coreCards || []).findIndex((c) => c.name === name);
           const nextCore = [...(d.coreCards || [])];
-          if (idx >= 0) nextCore[idx] = { ...nextCore[idx], qty: (nextCore[idx].qty || 1) + safeQty };
-          else nextCore.push({ name, qty: safeQty, board: 'main' });
+          if (idx >= 0) {
+            nextCore[idx] = {
+              ...nextCore[idx],
+              qty: (nextCore[idx].qty || 1) + safeQty,
+              ...(opts.set || opts.finish !== undefined ? printPatch : {}),
+            };
+          } else {
+            nextCore.push({ name, qty: safeQty, board: 'main', ...printPatch });
+          }
           return { ...d, coreCards: nextCore };
         })
       );
       if (!opts.skipCollection) {
         handleAddCollectionEntry(name, {
           qty: safeQty,
-          foil: Boolean(opts.foil),
+          foil,
+          finish,
+          set: setCode,
+          collectorNumber,
+          treatment,
           condition: opts.condition || 'NM',
           binder: opts.binder || 'Staples',
         });
@@ -1701,7 +1783,7 @@ export default function App() {
       const target = atlasDecks.find((d) => d.id === atlasDeckId);
       notify(`Added ${safeQty}× ${name} to ${target?.name || 'Atlas Deck'} Core`);
     },
-    [atlasDecks, handleAddCollectionEntry, notify]
+    [atlasDecks, getCard, handleAddCollectionEntry, notify]
   );
 
   const handleUpdateAtlasCoreQty = useCallback((atlasDeckId, cardName, delta) => {
@@ -1811,6 +1893,209 @@ export default function App() {
     [notify]
   );
 
+  const handleImportAtlasBundle = useCallback(
+    ({
+      targetMode = 'new',
+      targetDeckId = null,
+      newDeck = null,
+      core = [],
+      poolExisting = [],
+      poolPromote = [],
+      buyListItems = [],
+      syncMissingToCollection = false,
+    }) => {
+      const deckId =
+        targetMode === 'new'
+          ? `atlas-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+          : targetDeckId;
+      if (!deckId) return null;
+
+      // 1. Promote newly designated shared staples into Atlas Global Pool (strictly 1× each)
+      if (poolPromote.length > 0) {
+        setAtlasPool((prev) => {
+          const next = [...prev];
+          const seen = new Set(next.map((p) => p.name.toLowerCase()));
+          for (const item of poolPromote) {
+            const key = item.name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const setCode = item.set || item.card?.set || '';
+            const collectorNumber = item.collectorNumber || item.card?.collectorNumber || '';
+            const foil = Boolean(item.foil);
+            next.push({
+              id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: item.name,
+              qty: 1,
+              category: item.category || suggestAtlasCategory(item.card),
+              foil,
+              finish: foil ? 'foil' : 'nonfoil',
+              ...(setCode ? { set: setCode, collectorNumber } : {}),
+              addedAt: new Date().toISOString().slice(0, 10),
+            });
+          }
+          return next;
+        });
+      }
+
+      // 2. Create or update the target Atlas Deck in a single atomic state write
+      const poolLinks = [
+        ...poolExisting.map((p) => p.name),
+        ...poolPromote.map((p) => p.name),
+      ];
+      setAtlasDecks((prev) => {
+        if (targetMode === 'new') {
+          const sug = suggestAtlasDeckMark(prev);
+          const nextCore = [];
+          for (const item of core) {
+            const idx = nextCore.findIndex((c) => c.name.toLowerCase() === item.name.toLowerCase());
+            if (idx >= 0) nextCore[idx] = { ...nextCore[idx], qty: Math.max(nextCore[idx].qty || 1, item.qty || 1) };
+            else {
+              nextCore.push({
+                name: item.name,
+                qty: Math.max(1, item.qty || 1),
+                board: item.board || 'main',
+                ...(item.set ? { set: item.set, collectorNumber: item.collectorNumber || '' } : {}),
+                ...(item.foil ? { foil: true, finish: 'foil' } : {}),
+              });
+            }
+          }
+          const uniquePool = [];
+          const seenPool = new Set();
+          for (const name of poolLinks) {
+            const k = name.toLowerCase();
+            if (seenPool.has(k)) continue;
+            seenPool.add(k);
+            uniquePool.push({ name, qty: 1 });
+          }
+          return [
+            ...prev,
+            {
+              id: deckId,
+              name: newDeck?.name || 'Imported Atlas Deck',
+              format: newDeck?.format || 'Commander',
+              commander: newDeck?.commander || null,
+              color: newDeck?.color || sug.color,
+              markStyle: newDeck?.markStyle || sug.markStyle,
+              markSlot: prev.length,
+              coreCards: nextCore,
+              poolCards: uniquePool,
+              createdAt: new Date().toISOString().slice(0, 10),
+            },
+          ];
+        }
+
+        return prev.map((d) => {
+          if (d.id !== deckId) return d;
+          const nextCore = [...(d.coreCards || [])];
+          for (const item of core) {
+            const idx = nextCore.findIndex((c) => c.name.toLowerCase() === item.name.toLowerCase());
+            if (idx >= 0) nextCore[idx] = { ...nextCore[idx], qty: Math.max(nextCore[idx].qty || 1, item.qty || 1) };
+            else {
+              nextCore.push({
+                name: item.name,
+                qty: Math.max(1, item.qty || 1),
+                board: item.board || 'main',
+                ...(item.set ? { set: item.set, collectorNumber: item.collectorNumber || '' } : {}),
+                ...(item.foil ? { foil: true, finish: 'foil' } : {}),
+              });
+            }
+          }
+          const nextPool = [...(d.poolCards || [])];
+          for (const name of poolLinks) {
+            if (!nextPool.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+              nextPool.push({ name, qty: 1 });
+            }
+          }
+          return {
+            ...d,
+            commander: d.commander || newDeck?.commander || null,
+            coreCards: nextCore,
+            poolCards: nextPool,
+          };
+        });
+      });
+
+      // 3. Optionally add unowned imports into Collection (OFF by default — ownership check stays non-destructive)
+      if (syncMissingToCollection) {
+        const toAdd = [
+          ...core.filter((item) => (item.ownedQty || 0) < (item.qty || 1)).map((item) => ({
+            name: item.name,
+            qty: Math.max(1, (item.qty || 1) - (item.ownedQty || 0)),
+            binder: 'Staples',
+            foil: Boolean(item.foil),
+            set: item.set || '',
+            collectorNumber: item.collectorNumber || '',
+          })),
+          ...poolPromote.filter((item) => (item.ownedQty || 0) < 1).map((item) => ({
+            name: item.name,
+            qty: 1,
+            binder: 'Atlas Pool',
+            foil: Boolean(item.foil),
+            set: item.set || '',
+            collectorNumber: item.collectorNumber || '',
+          })),
+        ];
+        if (toAdd.length > 0 && toAdd.some((x) => x.binder === 'Atlas Pool')) {
+          setBinders((prev) =>
+            prev.some((b) => b.name === 'Atlas Pool')
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: 'binder-atlas-pool',
+                    name: 'Atlas Pool',
+                    description: 'Shared staples across Atlas decks (1× per staple)',
+                    color: '#d8a962',
+                    tradable: false,
+                  },
+                ]
+          );
+        }
+        for (const item of toAdd) {
+          handleAddCollectionEntry(item.name, {
+            qty: item.qty,
+            binder: item.binder,
+            condition: 'NM',
+            foil: item.foil,
+            set: item.set,
+            collectorNumber: item.collectorNumber,
+          });
+        }
+      }
+
+      // 4. Add checked missing cards to Buy List
+      if (buyListItems.length > 0) {
+        const noteLabel =
+          targetMode === 'new'
+            ? `Atlas: ${newDeck?.name || 'Imported Deck'}`
+            : `Atlas: ${atlasDecks.find((d) => d.id === deckId)?.name || 'Imported Deck'}`;
+        setWishlist((prev) => {
+          const next = [...prev];
+          for (const m of buyListItems) {
+            const idx = next.findIndex((w) => w.name.toLowerCase() === m.name.toLowerCase());
+            if (idx >= 0) next[idx] = { ...next[idx], qty: Math.max(next[idx].qty, m.qty) };
+            else next.push({ name: m.name, qty: m.qty, priority: 'Needed', note: noteLabel });
+          }
+          return next;
+        });
+      }
+
+      const label =
+        targetMode === 'new'
+          ? newDeck?.name || 'New Atlas Deck'
+          : atlasDecks.find((d) => d.id === deckId)?.name || 'Atlas Deck';
+      const parts = [
+        `${core.length} Core`,
+        poolExisting.length ? `${poolExisting.length} linked from Pool` : null,
+        poolPromote.length ? `${poolPromote.length} promoted to Pool` : null,
+        buyListItems.length ? `${buyListItems.length} → Buy List` : null,
+      ].filter(Boolean);
+      notify(`Imported "${label}": ${parts.join(' · ')}`);
+      return deckId;
+    },
+    [atlasDecks, handleAddCollectionEntry, notify]
+  );
+
   const handleImportAtlasDeckCards = useCallback(
     (atlasDeckId, parsed, syncCoreToCollection = true) => {
       const { core = [], pool = [] } = parsed || {};
@@ -1870,9 +2155,9 @@ export default function App() {
       const target = allocOpts?.target || 'collection';
       const binder = target === 'atlas_pool' ? 'Atlas Pool' : 'Staples';
       for (const b of boughtItems) {
-        handleAddCollectionEntry(b.name, { qty: b.qty, binder, condition: 'NM', foil: false });
+        handleAddCollectionEntry(b.name, { qty: target === 'atlas_pool' ? 1 : b.qty, binder, condition: 'NM', foil: false });
         if (target === 'atlas_pool') {
-          handleAddToAtlasPool(b.name, b.qty, { skipCollection: true });
+          handleAddToAtlasPool(b.name, 1, { skipCollection: true });
         } else if (target === 'atlas_core' && allocOpts?.atlasDeckId) {
           handleAddCoreCardToAtlasDeck(allocOpts.atlasDeckId, b.name, b.qty, { skipCollection: true });
         }
@@ -1893,6 +2178,14 @@ export default function App() {
 
   const handleAddModalSelect = (card, opts) => {
     cacheDiscoveredCards([card]);
+    const printMeta = {
+      set: opts.set || card?.set || '',
+      collectorNumber: opts.collectorNumber || card?.collectorNumber || '',
+      foil: Boolean(opts.foil),
+      finish: opts.finish || (opts.foil ? 'foil' : 'nonfoil'),
+      treatment: opts.treatment ?? getPrintTreatmentLabel(card) ?? '',
+    };
+    const mergedOpts = { ...opts, ...printMeta };
     if (card?.set && card?.collectorNumber) {
       setCustomCatalog((prev) => ({ ...prev, [card.name]: card }));
       setPrintPrefs((prev) => ({
@@ -1903,21 +2196,22 @@ export default function App() {
     if (addModal.mode === 'deck' && addModal.deckId) {
       handleAddCardToDeck(addModal.deckId, card.name, opts.qty);
     } else if (addModal.mode === 'atlas_pool') {
-      handleAddToAtlasPool(card, opts.qty, opts);
+      handleAddToAtlasPool(card, 1, mergedOpts);
     } else if (addModal.mode === 'atlas_core' && addModal.deckId) {
-      handleAddCoreCardToAtlasDeck(addModal.deckId, card, opts.qty, opts);
+      handleAddCoreCardToAtlasDeck(addModal.deckId, card, opts.qty, mergedOpts);
     } else if (addModal.mode === 'wishlist') {
       handleAddToWishlist(card.name, opts.qty);
     } else {
-      handleAddCollectionEntry(card.name, opts);
+      const isPoolAlloc = opts.allocation === 'atlas_pool' || opts.allocation === 'atlas_deck_pool';
+      handleAddCollectionEntry(card.name, { ...mergedOpts, qty: isPoolAlloc ? 1 : opts.qty });
       if (opts.allocation === 'regular_deck' && opts.allocDeckId) {
         handleAddCardToDeck(opts.allocDeckId, card.name, opts.qty);
       } else if (opts.allocation === 'atlas_pool') {
-        handleAddToAtlasPool(card, opts.qty, { skipCollection: true });
+        handleAddToAtlasPool(card, 1, { ...mergedOpts, skipCollection: true });
       } else if (opts.allocation === 'atlas_core' && opts.allocDeckId) {
-        handleAddCoreCardToAtlasDeck(opts.allocDeckId, card, opts.qty, { skipCollection: true });
+        handleAddCoreCardToAtlasDeck(opts.allocDeckId, card, opts.qty, { ...mergedOpts, skipCollection: true });
       } else if (opts.allocation === 'atlas_deck_pool' && opts.allocDeckId) {
-        handleAddToAtlasPool(card, opts.qty, { skipCollection: true });
+        handleAddToAtlasPool(card, 1, { ...mergedOpts, skipCollection: true });
         handleTogglePoolCardInAtlasDeck(opts.allocDeckId, card.name);
       }
     }
@@ -2040,17 +2334,17 @@ export default function App() {
   );
 
   const handleAddMissingToWishlist = useCallback(
-    (missingItems) => {
+    (missingItems, noteLabel = 'Smart Brew') => {
       setWishlist((prev) => {
         const next = [...prev];
         for (const m of missingItems) {
-          const idx = next.findIndex((w) => w.name === m.name);
+          const idx = next.findIndex((w) => w.name.toLowerCase() === m.name.toLowerCase());
           if (idx >= 0) next[idx] = { ...next[idx], qty: Math.max(next[idx].qty, m.qty) };
-          else next.push({ name: m.name, qty: m.qty, priority: 'Needed', note: 'Smart Brew' });
+          else next.push({ name: m.name, qty: m.qty, priority: 'Needed', note: noteLabel });
         }
         return next;
       });
-      notify(`Added ${missingItems.length} missing cards to Buy List`);
+      notify(`Added ${missingItems.length} missing ${missingItems.length === 1 ? 'card' : 'cards'} to Buy List`);
     },
     [notify]
   );
@@ -2176,7 +2470,7 @@ export default function App() {
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col lg:flex-row">
       {/* Desktop Left Sidebar (hidden in Playtest Combat Mode) */}
       {!hideAppChrome && (
-      <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-[var(--line)] glass-panel">
+      <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:z-30 border-r border-[var(--line)] glass-panel">
         {/* Brand */}
         <div className="px-5 pt-6 pb-5 flex items-center justify-between">
           <button
@@ -2229,41 +2523,65 @@ export default function App() {
                 ? communityBadgeCount
                 : null;
             return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  if (item.id === 'buylist') setBuyListScope('all');
-                  setView(item.id);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-200 cursor-pointer ${
-                  active
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)] nav-pill-active'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-3">
-                  <Icon className="w-4 h-4" />
-                  {item.label}
-                </span>
-                {badge !== null && badge > 0 && (
-                  <span
-                    className="font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-full"
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'color-mix(in srgb, var(--accent-ink) 18%, transparent)',
-                            color: 'var(--accent-ink)',
-                          }
-                        : {
-                            backgroundColor: 'var(--surface-subtle)',
-                            color: 'var(--ink-muted)',
-                          }
-                    }
-                  >
-                    {badge}
+              <div key={item.id} className="relative group/nav">
+                <button
+                  onClick={() => {
+                    if (item.id === 'buylist') setBuyListScope('all');
+                    setView(item.id);
+                  }}
+                  aria-describedby={`nav-tip-${item.id}`}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-200 cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)] nav-pill-active'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-3">
+                    <Icon className="w-4 h-4" />
+                    {item.label}
                   </span>
-                )}
-              </button>
+                  {badge !== null && badge > 0 && (
+                    <span
+                      className="font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-full"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'color-mix(in srgb, var(--accent-ink) 18%, transparent)',
+                              color: 'var(--accent-ink)',
+                            }
+                          : {
+                              backgroundColor: 'var(--surface-subtle)',
+                              color: 'var(--ink-muted)',
+                            }
+                      }
+                    >
+                      {badge}
+                    </span>
+                  )}
+                </button>
+                <div
+                  id={`nav-tip-${item.id}`}
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 translate-x-1 group-hover/nav:opacity-100 group-hover/nav:translate-x-0 group-focus-within/nav:opacity-100 group-focus-within/nav:translate-x-0 transition-all duration-150 delay-150 absolute left-full ml-3 top-1/2 -translate-y-1/2 z-50 w-[224px] rounded-xl border border-[var(--line-strong)] bg-[var(--surface-solid)] px-3 py-2.5 text-left"
+                  style={{ boxShadow: 'var(--shadow-float)' }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-[var(--surface-solid)] border-l border-b border-[var(--line-strong)]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-[var(--ink)]">{item.label}</span>
+                    {badge !== null && badge > 0 && (
+                      <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
+                        {badge}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug mt-1">
+                    {item.tip}
+                  </p>
+                </div>
+              </div>
             );
           })}
         </nav>
@@ -2343,6 +2661,24 @@ export default function App() {
               <RefreshCw className={`w-3 h-3 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={openUpdates}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]/55 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors cursor-pointer"
+            title="See what changed in recent deploys"
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">What&apos;s New</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono-num text-[10.5px] text-[var(--ink-muted)] shrink-0">
+              {hasUnreadUpdates && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--positive)]" aria-label="New update available" />
+              )}
+              v{APP_VERSION}
+            </span>
+          </button>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -2741,7 +3077,13 @@ export default function App() {
             atlasPool={atlasPool}
             atlasDecks={atlasDecks}
             atlasLoadedState={atlasLoadedState}
+            ownedMap={ownedMap}
+            wishlist={wishlist}
+            scryfallCache={scryfallCache}
             getCard={getCard}
+            onCacheCards={cacheDiscoveredCards}
+            onAddToWishlist={(name, qty = 1) => handleAddToWishlist(name, qty)}
+            onAddMissingToWishlist={(items, noteLabel) => handleAddMissingToWishlist(items, noteLabel)}
             onOpenAddPoolCard={() => setAddModal({ open: true, mode: 'atlas_pool', deckId: null })}
             onOpenAddCoreCard={(deckId) => setAddModal({ open: true, mode: 'atlas_core', deckId })}
             onUpdatePoolEntry={handleUpdateAtlasPoolEntry}
@@ -2755,6 +3097,7 @@ export default function App() {
             onPromoteCoreToPool={handlePromoteCoreToPool}
             onDemotePoolToCore={handleDemotePoolToCore}
             onImportAtlasDeckCards={handleImportAtlasDeckCards}
+            onImportAtlasBundle={handleImportAtlasBundle}
             onSetLoadedLocation={handleSetAtlasLoadedLocation}
             onReturnDeckToPool={handleReturnAtlasDeckToPool}
             onPlaytestAtlasDeck={handlePlaytestAtlasDeck}
@@ -2802,6 +3145,7 @@ export default function App() {
             onUpdateWishlistQty={handleUpdateWishlistQty}
             onRemoveWishlist={handleRemoveWishlist}
             onMarkPurchased={handleMarkPurchased}
+            onSelectPrint={handleSelectPrint}
             onInspectCard={setInspectingCard}
             onNotify={notify}
           />
@@ -2835,6 +3179,16 @@ export default function App() {
               <a href={`${import.meta.env.BASE_URL}terms.html`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink)]">
                 Terms
               </a>
+              <button
+                type="button"
+                onClick={openUpdates}
+                className="inline-flex items-center gap-1 font-mono-num underline hover:text-[var(--ink)] cursor-pointer"
+              >
+                {hasUnreadUpdates && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--positive)]" aria-hidden="true" />
+                )}
+                v{APP_VERSION}
+              </button>
               <span>
                 Card data &amp; prices via{' '}
                 <a
@@ -3071,6 +3425,28 @@ export default function App() {
                     <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
                   </button>
 
+                  {/* What's New Row */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      openUpdates();
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 text-left cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--ink)]">
+                      <Sparkles className="w-4 h-4 text-[var(--ink-secondary)]" />
+                      What&apos;s New
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 font-mono-num text-[11px] text-[var(--ink-muted)]">
+                      {hasUnreadUpdates && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--positive)]" aria-hidden="true" />
+                      )}
+                      v{APP_VERSION}
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
+
                   {/* Quick Preferences Row */}
                   <div className="flex items-center gap-2 pt-0.5">
                     <button
@@ -3167,6 +3543,10 @@ export default function App() {
         binders={binders}
         decks={decks}
         atlasDecks={atlasDecks}
+        ownedMap={ownedMap}
+        wishlist={wishlist}
+        atlasPool={atlasPool}
+        onAddToWishlist={(name, qty = 1) => handleAddToWishlist(name, qty)}
         onClose={() => setAddModal({ open: false, mode: 'collection', deckId: null })}
         onSelectCard={handleAddModalSelect}
         onCacheCards={cacheDiscoveredCards}
@@ -3222,6 +3602,12 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Versioned Updates / Changelog Modal */}
+      <UpdatesModal
+        open={updatesOpen}
+        onClose={() => setUpdatesOpen(false)}
+      />
 
       {/* Command Palette */}
       <CommandPalette
