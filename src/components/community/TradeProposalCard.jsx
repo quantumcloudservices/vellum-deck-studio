@@ -27,6 +27,8 @@ export function TradeProposalCard({
   onOpenChat,
 }) {
   const isSender = proposal.fromUid === myUid;
+  const lastActor = proposal.lastActionBy || proposal.fromUid;
+  const isMyTurn = (proposal.status === 'pending' || proposal.status === 'countered') && lastActor !== myUid;
   const mySideKey = isSender ? 'fromRouting' : 'toRouting';
   const myConfirmKey = isSender ? 'fromConfirmed' : 'toConfirmed';
   const myAppliedKey = isSender ? 'fromApplied' : 'toApplied';
@@ -67,8 +69,8 @@ export function TradeProposalCard({
   }, [giveCards, atlasPool]);
 
   const statusMeta = {
-    pending: { label: isSender ? 'Awaiting reply' : 'Action needed', cls: 'bg-[var(--warning-soft)] text-[var(--warning)]' },
-    countered: { label: 'Counter-offer', cls: 'bg-[var(--warning-soft)] text-[var(--warning)]' },
+    pending: { label: isMyTurn ? 'Action needed' : 'Awaiting reply', cls: 'bg-[var(--warning-soft)] text-[var(--warning)]' },
+    countered: { label: isMyTurn ? 'Counter received' : 'Counter sent', cls: 'bg-[var(--warning-soft)] text-[var(--warning)]' },
     accepted: { label: 'Accepted · Ready to swap', cls: 'bg-[var(--positive-soft)] text-[var(--positive)]' },
     completed: { label: myApplied ? 'Completed & synced' : 'Completed · Syncing…', cls: 'bg-[var(--positive-soft)] text-[var(--positive)]' },
     declined: { label: 'Declined', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
@@ -310,7 +312,7 @@ export function TradeProposalCard({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isSender && (proposal.status === 'pending' || proposal.status === 'countered') && (
+          {isMyTurn && (
             <>
               <button
                 type="button"
@@ -342,7 +344,7 @@ export function TradeProposalCard({
             </>
           )}
 
-          {isSender && proposal.status === 'pending' && (
+          {!isMyTurn && (proposal.status === 'pending' || proposal.status === 'countered') && (
             <button
               type="button"
               disabled={busy}

@@ -13,18 +13,28 @@ import { ColorIdentityPips, ManaPip } from '../components/ManaSymbols.jsx';
 import { formatUSD } from '../services/scryfall.js';
 import { PORTFOLIO_HISTORY, TRACKED_SETS } from '../data/seedData.js';
 
-function PortfolioChart({ currentValue }) {
+function PortfolioChart({ currentValue, activeAccountId = 'acct-primary' }) {
   const [range, setRange] = useState('3M');
   const [hoverIdx, setHoverIdx] = useState(null);
+  const historyKey = activeAccountId === 'acct-primary' ? 'sigil_value_history_v1' : `sigil_value_history_${activeAccountId}`;
 
   const [savedHistory, setSavedHistory] = useState(() => {
     try {
-      const parsed = JSON.parse(localStorage.getItem('sigil_value_history_v1') || '[]');
+      const parsed = JSON.parse(localStorage.getItem(historyKey) || '[]');
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   });
+
+  React.useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(historyKey) || '[]');
+      setSavedHistory(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setSavedHistory([]);
+    }
+  }, [historyKey]);
 
   React.useEffect(() => {
     if (!(currentValue > 0)) return;
@@ -40,13 +50,13 @@ function PortfolioChart({ currentValue }) {
         return prev;
       }
       try {
-        localStorage.setItem('sigil_value_history_v1', JSON.stringify(next));
+        localStorage.setItem(historyKey, JSON.stringify(next));
       } catch {
         // ignore quota errors
       }
       return next;
     });
-  }, [currentValue]);
+  }, [currentValue, historyKey]);
 
   const series = useMemo(() => {
     if (savedHistory.length >= 4 && range === '1M') {
@@ -239,6 +249,7 @@ function PortfolioChart({ currentValue }) {
 }
 
 export function OverviewView({
+  activeAccountId = 'acct-primary',
   collection,
   decks,
   getCard,
@@ -424,7 +435,7 @@ export function OverviewView({
       {/* Main Analytics Split: Value Chart + Color Balance */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 border-b border-[var(--line)] pb-10">
         <div className="lg:col-span-8">
-          <PortfolioChart currentValue={stats.totalValue} />
+          <PortfolioChart currentValue={stats.totalValue} activeAccountId={activeAccountId} />
         </div>
         <div className="lg:col-span-4 lg:border-l border-[var(--line)] lg:pl-8 space-y-6">
           <div>

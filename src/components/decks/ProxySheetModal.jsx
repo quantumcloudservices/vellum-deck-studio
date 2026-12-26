@@ -29,6 +29,7 @@ import {
   downloadProxyCutFile,
   DPI_OPTIONS,
   generateProxyPdf,
+  getMirroredBackSlot,
   GRID_PRESETS,
   GUIDE_STYLES,
   MARK_COLORS,
@@ -110,6 +111,15 @@ export function ProxySheetModal({ open, deck, getCard, ownedMap, onClose, onNoti
     }
     return list;
   }, [deck, getCard, ownedMap, filterMode, includeSideboard]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !exporting) onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, exporting, onClose]);
 
   const layout = useMemo(() => computeProxyLayout(settings), [settings]);
 
@@ -240,10 +250,10 @@ export function ProxySheetModal({ open, deck, getCard, ownedMap, onClose, onNoti
   const cssFilter = `brightness(${100 + settings.brightness}%) contrast(${100 + settings.contrast}%) saturate(${100 + settings.saturation}%)`;
 
   const displaySlots = activeLayer === 'back'
-    ? pageCards.map((item, idx) => {
-        const s = layout.slots[idx];
-        return { item, slot: { ...s, x: layout.paper.w - s.x - s.w } };
-      })
+    ? pageCards.map((item, idx) => ({
+        item,
+        slot: getMirroredBackSlot(layout.slots[idx], layout.paper, settings.duplexFlip),
+      }))
     : pageCards.map((item, idx) => ({ item, slot: layout.slots[idx] }));
 
   return createPortal(
@@ -292,6 +302,11 @@ export function ProxySheetModal({ open, deck, getCard, ownedMap, onClose, onNoti
             {PERSONAL_USE_NOTICE}
           </p>
         </div>
+        {omittedCount > 0 && (
+          <div className="proxy-no-print px-4 sm:px-5 py-1.5 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)]/50 text-[11.5px] text-[var(--warning)] shrink-0">
+            Showing first {MAX_CARDS} cards to keep PDF memory safe — {omittedCount} card{omittedCount === 1 ? '' : 's'} omitted. Filter to <strong>Missing</strong> or <strong>Proxy</strong> to print fewer sheets.
+          </div>
+        )}
 
         {/* Main Split: Tabbed Config Rail + Live Preview */}
         <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[336px_1fr] overflow-y-auto lg:overflow-hidden">
@@ -1139,7 +1154,7 @@ export function ProxySheetModal({ open, deck, getCard, ownedMap, onClose, onNoti
             {exporting ? (
               <span className="inline-flex items-center gap-1.5 font-mono-num text-[var(--ink)]">
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                Rendering {progress.done + 1}/{progress.total}: {progress.cardName || 'Preparing…'}
+                Rendering {Math.min(progress.total, progress.done + 1)}/{progress.total}: {progress.cardName || 'Preparing…'}
               </span>
             ) : exportError ? (
               <span className="text-[var(--danger)]">{exportError}</span>

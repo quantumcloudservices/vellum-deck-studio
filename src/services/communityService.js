@@ -103,11 +103,15 @@ export async function savePublicProfile({
   };
 
   batch.set(doc(db, 'publicProfiles', user.uid), profileData, { merge: true });
-  batch.set(doc(db, 'handles', cleanHandle), { uid: user.uid, createdAt: now });
-  if (oldHandle && oldHandle !== cleanHandle) {
-    batch.delete(doc(db, 'handles', oldHandle));
+  if (cleanHandle !== oldHandle) {
+    batch.set(doc(db, 'handles', cleanHandle), { uid: user.uid, createdAt: now });
+    if (oldHandle) {
+      batch.delete(doc(db, 'handles', oldHandle));
+    }
   }
-  batch.set(doc(db, 'friendCodes', friendCode), { uid: user.uid, createdAt: now });
+  if (!existingProfile?.friendCode) {
+    batch.set(doc(db, 'friendCodes', friendCode), { uid: user.uid, createdAt: now });
+  }
 
   // Blinded email hash lookup (never stores raw email anywhere in Community!)
   if (user.email) {
@@ -121,7 +125,7 @@ export async function savePublicProfile({
         photoURL: profileData.photoURL,
         updatedAt: now,
       });
-    } else {
+    } else if (existingProfile?.discoverableByEmail) {
       batch.delete(emailRef);
     }
   }
@@ -217,7 +221,7 @@ export async function subscribeMyFriendships(uid, cb) {
   });
 }
 
-export async function respondToFriendRequest(pairKey, status) {
+export async function respondToFriendRequest(pairKey, status, actorUid = null) {
   const { db } = await getFirebaseClients();
   const { doc, updateDoc, deleteDoc } = await import('firebase/firestore');
   const ref = doc(db, 'friendRequests', pairKey);
@@ -225,7 +229,9 @@ export async function respondToFriendRequest(pairKey, status) {
     await deleteDoc(ref);
     return;
   }
-  await updateDoc(ref, { status, updatedAt: new Date().toISOString() });
+  const patch = { status, updatedAt: new Date().toISOString() };
+  if (status === 'blocked' && actorUid) patch.blockedBy = actorUid;
+  await updateDoc(ref, patch);
 }
 
 // ---------------------------------------------------------------------------
@@ -299,22 +305,28 @@ export async function fetchCommunityFeed({ myUid, friendUids = [], scope = 'frie
   } else {
     // Query own posts + each accepted friend individually (rule-provable, fast on small friend pods!)
     const targetUids = Array.from(new Set([myUid, ...friendUids].filter(Boolean))).slice(0, 20);
+    let lastError = null;
     await Promise.all(
       targetUids.map(async (uid) => {
         try {
+          const constraints = [where('ownerUid', '==', uid)];
+          if (uid !== myUid) {
+            constraints.push(where('visibility', 'in', ['friends', 'public']));
+          }
           const q = query(
             collection(db, 'communityPosts'),
-            where('ownerUid', '==', uid),
+            ...constraints,
             orderBy('createdAt', 'desc'),
             limit(10)
           );
           const snap = await getDocs(q);
           for (const d of snap.docs) results.set(d.id, { id: d.id, ...d.data() });
-        } catch {
-          // skip unreadable friend doc cleanly
+        } catch (err) {
+          lastError = err;
         }
       })
     );
+    if (results.size === 0 && lastError) throw lastError;
   }
 
   return Array.from(results.values()).sort((a, b) =>
@@ -537,6 +549,7 @@ export async function createTradeProposal({
     cashAdjustmentUsd: Number(cashAdjustmentUsd) || 0,
     note: String(note || '').slice(0, 400),
     status: 'pending', // pending | countered | accepted | declined | completed | cancelled
+    lastActionBy: myProfile.uid,
     fromRouting,
     toRouting: { sendFrom: 'collection', deckEmptyAction: 'missing', receiveTo: 'collection' },
     fromConfirmed: false,

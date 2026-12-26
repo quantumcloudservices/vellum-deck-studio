@@ -3,10 +3,10 @@
 // and live external links (Commander Spellbook, EDHREC, TCGplayer, Card Kingdom).
 
 export function getMarketBreakdown(card, foil = false) {
-  const base = Math.max(
-    0.1,
-    foil ? card?.usdFoil ?? (card?.usd || 0.25) * 1.65 : card?.usd || 0.25
-  );
+  const rawBase = foil
+    ? card?.usdFoil ?? (Number(card?.usd) || 0) * 1.65
+    : Number(card?.usd) || 0;
+  const base = Math.max(0, Number.isFinite(rawBase) ? rawBase : 0);
   const tcg = +(base * 0.96).toFixed(2);
   const ck = +(base * 1.12).toFixed(2);
   const cm = +(base * 0.91).toFixed(2);

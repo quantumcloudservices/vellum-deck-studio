@@ -11,7 +11,7 @@ function matchesFinishFilter(print, finishMode) {
   const finishes = Array.isArray(print?.finishes) ? print.finishes : [];
   if (finishes.length === 0) {
     // Fallback when finishes metadata isn't present on an older cached entry
-    if (finishMode === 'foil') return Boolean(print?.usdFoil) || true;
+    if (finishMode === 'foil') return Boolean(print?.usdFoil);
     if (finishMode === 'etched') return Boolean(print?.frameEffects?.includes('etched'));
     return true;
   }
@@ -257,7 +257,7 @@ export function PrintPickerModal({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
               {visible.map((p) => {
                 const isSelected =
-                  p.set === currentSet &&
+                  String(p.set || '').toUpperCase() === String(currentSet || '').toUpperCase() &&
                   String(p.collectorNumber) === String(currentCollectorNumber);
                 const treatment = getPrintTreatmentLabel(p);
                 const price = finishFilter === 'nonfoil' ? p.usd : (p.usdFoil ?? p.usd);

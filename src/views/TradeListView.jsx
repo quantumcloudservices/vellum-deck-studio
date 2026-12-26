@@ -15,50 +15,9 @@ import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ManaCost } from '../components/ManaSymbols.jsx';
 import { csvEscapeCell, downloadTextFile, formatUSD } from '../services/scryfall.js';
 import { getExternalLinks } from '../services/cardInsights.js';
+import { encodeTradePayload, decodeTradePayload } from '../services/tradeShare.js';
 
-export function encodeTradePayload(payload) {
-  try {
-    const json = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(json);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin);
-  } catch {
-    return '';
-  }
-}
-
-export function decodeTradePayload(hash) {
-  try {
-    if (!hash || !hash.startsWith('#trade=')) return null;
-    const raw = hash.slice('#trade='.length);
-    if (raw.length > 200_000) return null;
-    const bin = atob(raw);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const parsed = JSON.parse(new TextDecoder().decode(bytes));
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) return null;
-    const safeItems = parsed.items
-      .filter((it) => it && typeof it.n === 'string' && it.n.trim().length > 0)
-      .slice(0, 120)
-      .map((it) => ({
-        n: it.n.trim().slice(0, 140),
-        q: Math.min(99, Math.max(1, parseInt(it.q, 10) || 1)),
-        f: it.f ? 1 : 0,
-        c: ['NM', 'LP', 'MP', 'HP', 'DMG'].includes(it.c) ? it.c : 'NM',
-        b: typeof it.b === 'string' ? it.b.slice(0, 48) : 'Trade Binder',
-      }));
-    return {
-      title: typeof parsed.title === 'string' ? parsed.title.slice(0, 80) : 'Trades & Singles',
-      handle: typeof parsed.handle === 'string' ? parsed.handle.slice(0, 40) : '@collector',
-      note: typeof parsed.note === 'string' ? parsed.note.slice(0, 320) : '',
-      ratePct: Math.min(200, Math.max(10, Number(parsed.ratePct) || 90)),
-      items: safeItems,
-    };
-  } catch {
-    return null;
-  }
-}
+export { encodeTradePayload, decodeTradePayload };
 
 export function TradeListView({
   collection,
@@ -90,6 +49,14 @@ export function TradeListView({
   );
   const [ratePct, setRatePct] = useState(sharedSnapshot?.ratePct ?? 90);
   const [previewPublic, setPreviewPublic] = useState(Boolean(sharedSnapshot));
+  React.useEffect(() => {
+    if (!sharedSnapshot) return;
+    setTitle(sharedSnapshot.title || 'Trades & Singles');
+    setHandle(sharedSnapshot.handle || '@collector');
+    setNote(sharedSnapshot.note || '');
+    setRatePct(sharedSnapshot.ratePct ?? 90);
+    setPreviewPublic(true);
+  }, [sharedSnapshot]);
   const [query, setQuery] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
@@ -437,7 +404,7 @@ export function TradeListView({
                   mySide === 0 && theirSide === 0
                     ? 'border-[var(--line)] text-[var(--ink-muted)]'
                     : Math.abs(delta) <= Math.max(1, maxSide * 0.05)
-                    ? 'border-[var(--positive)]/50 bg-[var(--positive-soft)] text-[var(--positive)]'
+                    ? 'border-[var(--line-strong)] bg-[var(--surface-subtle)] text-[var(--ink)]'
                     : delta > 0
                     ? 'border-[var(--positive)]/50 bg-[var(--positive-soft)] text-[var(--positive)]'
                     : 'border-[var(--danger)]/50 bg-[var(--danger-soft)] text-[var(--danger)]'

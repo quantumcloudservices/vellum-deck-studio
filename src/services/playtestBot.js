@@ -166,6 +166,34 @@ export const BOT_PRESETS = [
       { name: 'Scavenging Ooze', qty: 1, board: 'main' },
       { name: 'Bloodbraid Elf', qty: 1, board: 'main' },
       { name: 'Etali, Primal Conqueror', qty: 1, board: 'main' },
+      { name: 'Cinder Glade', qty: 1, board: 'main' },
+      { name: 'Rootbound Crag', qty: 1, board: 'main' },
+      { name: 'Nature\'s Lore', qty: 1, board: 'main' },
+      { name: 'Three Visits', qty: 1, board: 'main' },
+      { name: 'Rampant Growth', qty: 1, board: 'main' },
+      { name: 'Gruul Signet', qty: 1, board: 'main' },
+      { name: 'Talisman of Impulse', qty: 1, board: 'main' },
+      { name: 'Fellwar Stone', qty: 1, board: 'main' },
+      { name: 'Mind Stone', qty: 1, board: 'main' },
+      { name: 'Swiftfoot Boots', qty: 1, board: 'main' },
+      { name: 'Lightning Greaves', qty: 1, board: 'main' },
+      { name: 'Heroic Intervention', qty: 1, board: 'main' },
+      { name: 'Return of the Wildspeaker', qty: 1, board: 'main' },
+      { name: 'Rishkar\'s Expertise', qty: 1, board: 'main' },
+      { name: 'Jeska\'s Will', qty: 1, board: 'main' },
+      { name: 'Abrade', qty: 1, board: 'main' },
+      { name: 'Vandalblast', qty: 1, board: 'main' },
+      { name: 'Balefire Dragon', qty: 1, board: 'main' },
+      { name: 'Hellkite Charger', qty: 1, board: 'main' },
+      { name: 'Hellkite Tyrant', qty: 1, board: 'main' },
+      { name: 'Ganax, Astral Hunter', qty: 1, board: 'main' },
+      { name: 'Drakuseth, Maw of Flames', qty: 1, board: 'main' },
+      { name: 'Steel Hellkite', qty: 1, board: 'main' },
+      { name: 'Dragonmaster Outcast', qty: 1, board: 'main' },
+      { name: 'Goblin Anarchomancer', qty: 1, board: 'main' },
+      { name: 'Elvish Mystic', qty: 1, board: 'main' },
+      { name: 'Fyndhorn Elves', qty: 1, board: 'main' },
+      { name: 'Crucible of Fire', qty: 1, board: 'main' },
     ],
   },
 ];
@@ -249,11 +277,11 @@ export function getCreatureStats(card, overrideStats = null) {
   const power =
     pRaw !== null && pRaw !== undefined && /^\d+$/.test(String(pRaw))
       ? parseInt(pRaw, 10)
-      : fb?.power ?? 2;
+      : fb?.power ?? (String(pRaw).includes('*') ? 0 : 2);
   const toughness =
     tRaw !== null && tRaw !== undefined && /^\d+$/.test(String(tRaw))
       ? parseInt(tRaw, 10)
-      : fb?.toughness ?? 2;
+      : fb?.toughness ?? (String(tRaw).includes('*') ? 1 : 2);
   const oracleLow = (card.oracleText || '').toLowerCase();
   const textKws = extractKeywords(oracleLow);
   const keywords = [...new Set([...(fb?.keywords || []), ...textKws])];
@@ -336,8 +364,9 @@ export function resolveCombat({
         }
       }
       if (aStats.toxic > 0) {
-        poisonToDefender += aStats.toxic;
-        log.push(`${defenderLabel} gets ${aStats.toxic} poison counter${aStats.toxic > 1 ? 's' : ''} (toxic ${aStats.toxic})`);
+        const toxicHits = aDoubleStrike && extraLabel === '' ? aStats.toxic * 2 : aStats.toxic;
+        poisonToDefender += toxicHits;
+        log.push(`${defenderLabel} gets ${toxicHits} poison counter${toxicHits > 1 ? 's' : ''} (toxic ${aStats.toxic})`);
       }
       combatDamageByUid[att.uid] = (combatDamageByUid[att.uid] || 0) + dmg;
       if (aStats.keywords?.includes('lifelink')) {
@@ -359,31 +388,64 @@ export function resolveCombat({
     const aLifelink = aStats.keywords?.includes('lifelink');
     const aFirstStrike = aStats.keywords?.includes('first strike') || aDoubleStrike;
 
-    let totalDealtByAttacker = 0;
+    let totalDealtToBlockers = 0;
     let attackerDead = false;
     let damageToAttacker = 0;
+    let attackerDiesToFirstStrike = false;
+
+    // Check first-strike damage dealt BY blockers first (kills non-first-strike attacker before regular damage!)
+    for (const blk of blockers) {
+      const bStats = getStats(blk);
+      const bDouble = Boolean(bStats.keywords?.includes('double strike'));
+      const bFirst = Boolean(bStats.keywords?.includes('first strike') || bDouble);
+      const bInfect = Boolean(bStats.keywords?.includes('infect'));
+      if (bFirst && !aFirstStrike && bStats.power > 0) {
+        damageToAttacker += bStats.power * (bDouble ? 2 : 1);
+        if (bStats.keywords?.includes('deathtouch') && !aIndestructible) attackerDead = true;
+        if (bInfect && damageToAttacker >= aStats.toughness) attackerDead = true;
+      }
+    }
+    if (attackerDead || damageToAttacker >= aStats.toughness) {
+      attackerDiesToFirstStrike = !aIndestructible || blockers.some((blk) => getStats(blk).keywords?.includes('infect'));
+    }
 
     for (const blk of blockers) {
       const bStats = getStats(blk);
-      const lethal = aDeathtouch ? 1 : Math.max(1, bStats.toughness);
-      const dealt = Math.min(remainingAttackDmg, aTrample ? lethal : remainingAttackDmg);
-      remainingAttackDmg -= dealt;
-      totalDealtByAttacker += dealt;
+      const bDouble = Boolean(bStats.keywords?.includes('double strike'));
+      const bFirst = Boolean(bStats.keywords?.includes('first strike') || bDouble);
+      const bInfect = Boolean(bStats.keywords?.includes('infect'));
 
-      const killsBlocker = dealt > 0 && !bStats.keywords?.includes('indestructible') && (aDeathtouch || dealt >= bStats.toughness);
+      // Attacker only deals damage to blockers if it survived blocker first strike
+      const canAttackerHit = !attackerDiesToFirstStrike || aFirstStrike;
+      const lethal = aDeathtouch ? 1 : Math.max(1, bStats.toughness);
+      const dealt = canAttackerHit
+        ? Math.min(remainingAttackDmg, aTrample || blockers.length > 1 ? lethal : remainingAttackDmg)
+        : 0;
+      remainingAttackDmg -= dealt;
+      totalDealtToBlockers += dealt;
+
+      const killsBlocker =
+        dealt > 0 &&
+        ((aInfect && dealt >= bStats.toughness) ||
+          (!bStats.keywords?.includes('indestructible') && (aDeathtouch || dealt >= bStats.toughness)));
       if (killsBlocker) {
         deadDefenderUids.add(blk.uid);
       }
 
-      // First strike / double strike kills blocker before it deals regular damage back
-      const bFirstStrike = bStats.keywords?.includes('first strike') || bStats.keywords?.includes('double strike');
-      if (!(aFirstStrike && !bFirstStrike && killsBlocker)) {
-        damageToAttacker += Math.max(0, bStats.power);
+      // Regular-step blocker damage (skip if already counted in first-strike pre-pass or killed before regular step)
+      const blockerKilledBeforeRegular = aFirstStrike && !bFirst && killsBlocker;
+      if (!blockerKilledBeforeRegular) {
+        if (!bFirst || bDouble) {
+          damageToAttacker += Math.max(0, bStats.power);
+        }
         if (bStats.power > 0 && bStats.keywords?.includes('deathtouch')) {
           attackerDead = true;
         }
         if (bStats.power > 0 && bStats.keywords?.includes('lifelink')) {
-          nextDefenderLife += bStats.power;
+          nextDefenderLife += bStats.power * (bDouble ? 2 : 1);
+        }
+        if (bInfect && damageToAttacker >= aStats.toughness) {
+          attackerDead = true;
         }
       }
 
@@ -392,16 +454,17 @@ export function resolveCombat({
       );
     }
 
-    if (aTrample && remainingAttackDmg > 0) {
+    // Blocker-side lifelink gain for damage dealt to blockers (separate from trample player hit!)
+    if (aLifelink && totalDealtToBlockers > 0) {
+      nextAttackerLife += totalDealtToBlockers;
+    }
+
+    if (aTrample && remainingAttackDmg > 0 && (!attackerDiesToFirstStrike || aFirstStrike)) {
       applyPlayerHit(remainingAttackDmg, ' (trample)');
-      totalDealtByAttacker += remainingAttackDmg;
     }
 
-    if (aLifelink && totalDealtByAttacker > 0 && remainingAttackDmg <= 0) {
-      nextAttackerLife += totalDealtByAttacker;
-    }
-
-    if (!aIndestructible && (attackerDead || damageToAttacker >= aStats.toughness)) {
+    const killedByInfect = blockers.some((blk) => getStats(blk).keywords?.includes('infect')) && damageToAttacker >= aStats.toughness;
+    if (killedByInfect || (!aIndestructible && (attackerDead || damageToAttacker >= aStats.toughness))) {
       deadAttackerUids.add(att.uid);
     }
   }
@@ -426,7 +489,7 @@ export function chooseBotBlocks(attackers, botBattlefield, getCard, bracket = 2)
   const bConf = BOT_BRACKETS.find((b) => b.id === bracket) || BOT_BRACKETS[1];
   if (bConf.blockStyle === 'passive') return blockMap;
   const available = botBattlefield.filter(
-    (c) => !c.tapped && isCreatureCard(getCard(c.name))
+    (c) => !c.tapped && !c.phasedOut && !c.cantBlock && isCreatureCard(getCard(c.name))
   );
   const used = new Set();
 
@@ -438,9 +501,20 @@ export function chooseBotBlocks(attackers, botBattlefield, getCard, bracket = 2)
   for (const att of sortedAtt) {
     const aStats = getCreatureStats(getCard(att.name), att.tokenStats);
     const eligible = available.filter(
-      (b) => !used.has(b.uid) && canBlockAttacker(getCreatureStats(getCard(b.name)), aStats)
+      (b) => !used.has(b.uid) && canBlockAttacker(getCreatureStats(getCard(b.name), b.tokenStats), aStats)
     );
     if (!eligible.length) continue;
+    // Menace requires at least 2 blockers!
+    if (aStats.keywords?.includes('menace')) {
+      if (eligible.length >= 2) {
+        const pair = eligible.sort(
+          (a, b) => getCreatureStats(getCard(a.name), a.tokenStats).power - getCreatureStats(getCard(b.name), b.tokenStats).power
+        ).slice(0, 2);
+        blockMap[att.uid] = pair.map((x) => x.uid);
+        pair.forEach((x) => used.add(x.uid));
+      }
+      continue;
+    }
 
     // Prefer a blocker that survives or trades favorably (or chump if attacker power >= 4)
     const winOrTrade = eligible.find((b) => {
@@ -615,7 +689,7 @@ export function runBotMainPhase({
 
   // Decide attackers (scaled by Commander Bracket; goaded creatures MUST attack if able!)
   const attackers = battlefield.filter((c) => {
-    if (c.tapped) return false;
+    if (c.tapped || c.phasedOut) return false;
     const card = getCard(c.name);
     if (!isCreatureCard(card)) return false;
     const stats = getCreatureStats(card);

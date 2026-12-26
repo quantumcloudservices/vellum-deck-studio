@@ -128,17 +128,21 @@ export function buildPlayableAtlasDeck(atlasDeck) {
   if (!atlasDeck) return null;
   const merged = new Map();
   const add = (name, qty, board) => {
-    const key = `${name}::${board}`;
+    const key = `${String(name || '').toLowerCase()}::${board}`;
     if (merged.has(key)) merged.get(key).qty += qty;
     else merged.set(key, { name, qty, board, proxy: false });
   };
+  const coreNames = new Set();
   if (atlasDeck.commander) add(atlasDeck.commander, 1, 'commander');
   for (const c of atlasDeck.coreCards || []) {
     if (c.name === atlasDeck.commander && c.board === 'commander') continue;
+    coreNames.add(String(c.name || '').toLowerCase());
     add(c.name, c.qty || 1, c.board || 'main');
   }
   for (const p of atlasDeck.poolCards || []) {
-    add(p.name, p.qty || 1, 'main');
+    const nm = typeof p === 'string' ? p : p.name;
+    if (!nm || coreNames.has(nm.toLowerCase())) continue;
+    add(nm, typeof p === 'string' ? 1 : p.qty || 1, 'main');
   }
   return {
     id: `atlas-play-${atlasDeck.id}`,

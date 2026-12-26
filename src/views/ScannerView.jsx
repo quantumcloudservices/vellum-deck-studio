@@ -154,15 +154,16 @@ function parseFooterPrintInfo(raw = '') {
     'EN', 'JP', 'FR', 'DE', 'ES', 'IT', 'PT', 'RU', 'KO', 'ZH', 'ZHT', 'ZHS',
     'MTG', 'WOTC', 'CMC', 'THE', 'AND', 'FOR', 'NOT', 'ILL', 'LLC', 'INC', 'WIZ', 'COM',
   ]);
-  const codeCandidates = [...flat.matchAll(/\b([A-Z0-9]{3,4})\b/g)]
+  const codeCandidates = [...flat.matchAll(/\b([A-Z0-9]{3,5})\b/g)]
     .map((m) => m[1])
     // Skip pure numbers or digit-heavy tokens (like "0187", "0003", "O1O7") before fixing set-code letters!
     .filter((rawTok) => {
       if (/^\d+$/.test(rawTok)) return false;
+      const allowAlnumSet = new Set(['2X2', '2XM', '40K', '30A', '10E', '9ED', '8ED', '7ED', 'PLIST']);
       const digitLike = (rawTok.match(/[0-9]/g) || []).length;
-      if (digitLike >= 2 && rawTok !== '2X2' && rawTok !== '2XM') return false;
+      if (digitLike >= 2 && !allowAlnumSet.has(rawTok)) return false;
       const fixed = fixSetCode(rawTok);
-      return !skipCodes.has(fixed) && (/[A-Z]{2,}/.test(fixed) || rawTok === '2X2' || rawTok === '2XM');
+      return !skipCodes.has(fixed) && (/[A-Z]{2,}/.test(fixed) || allowAlnumSet.has(rawTok));
     })
     .map((rawTok) => fixSetCode(rawTok));
 
@@ -475,31 +476,40 @@ export function ScannerView({
     setIsSteady(false);
   };
 
-  // Dedicated fast workers: SINGLE_LINE for title, SINGLE_BLOCK for 1- or 2-line collector footers!
+  // Dedicated fast workers with single-flight lock so concurrent calls never spawn duplicate WASM workers
+  const workersInitRef = useRef(null);
   const getWorkers = async () => {
     if (titleWorkerRef.current && footerWorkerRef.current) {
       return { titleWorker: titleWorkerRef.current, footerWorker: footerWorkerRef.current };
     }
-    setOcrStatus('loading');
-    const { createWorker, PSM } = await import('tesseract.js');
-    if (!titleWorkerRef.current) {
-      const tw = await createWorker('eng');
-      await tw.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_LINE,
-        tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- ",
-      });
-      titleWorkerRef.current = tw;
-    }
-    if (!footerWorkerRef.current) {
-      const fw = await createWorker('eng');
-      await fw.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK, // handles BOTH 1-line & 2-line full-art collector numbers!
-        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/★*• ',
-      });
-      footerWorkerRef.current = fw;
-    }
-    setOcrStatus('');
-    return { titleWorker: titleWorkerRef.current, footerWorker: footerWorkerRef.current };
+    if (workersInitRef.current) return workersInitRef.current;
+    workersInitRef.current = (async () => {
+      setOcrStatus('loading');
+      try {
+        const { createWorker, PSM } = await import('tesseract.js');
+        if (!titleWorkerRef.current) {
+          const tw = await createWorker('eng');
+          await tw.setParameters({
+            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- ",
+          });
+          titleWorkerRef.current = tw;
+        }
+        if (!footerWorkerRef.current) {
+          const fw = await createWorker('eng');
+          await fw.setParameters({
+            tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+            tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/★*• ',
+          });
+          footerWorkerRef.current = fw;
+        }
+        setOcrStatus('');
+        return { titleWorker: titleWorkerRef.current, footerWorker: footerWorkerRef.current };
+      } finally {
+        workersInitRef.current = null;
+      }
+    })();
+    return workersInitRef.current;
   };
 
   const startCamera = async (mode = facingMode, deviceId = selectedDeviceId) => {
@@ -551,7 +561,7 @@ export function ScannerView({
     }
   };
 
-  const pushCardToQueue = (card, { isAuto = false, foilHint = false } = {}) => {
+  const pushCardToQueue = (card, { isAuto = false, foilHint = false, forceQueue = false } = {}) => {
     const now = Date.now();
     if (isAuto && card.name === lastMatchedNameRef.current && now - lastMatchedAtRef.current < 4200) {
       return false;
@@ -579,13 +589,21 @@ export function ScannerView({
     };
 
     // In Price Check mode, update floating mobile HUD AND inspect panel WITHOUT cluttering the queue
-    if (scanMode === 'price') {
+    if (scanMode === 'price' && !forceQueue) {
       setLastScannedItem(previewEntry);
       setRightTab('insight');
       return true;
     }
 
     const itemId = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let createdOrUpdated = {
+      id: itemId,
+      card,
+      qty: 1,
+      foil: finalFoil,
+      condition: defaultCondition,
+      binder: defaultBinder,
+    };
 
     setQueue((prev) => {
       const idx = prev.findIndex(
@@ -601,20 +619,12 @@ export function ScannerView({
         const copy = [...prev];
         const updated = { ...copy[idx], qty: copy[idx].qty + 1 };
         copy[idx] = updated;
-        setLastScannedItem(updated);
+        createdOrUpdated = updated;
         return copy;
       }
-      const created = {
-        id: itemId,
-        card,
-        qty: 1,
-        foil: finalFoil,
-        condition: defaultCondition,
-        binder: defaultBinder,
-      };
-      setLastScannedItem(created);
-      return [created, ...prev];
+      return [createdOrUpdated, ...prev];
     });
+    setLastScannedItem(createdOrUpdated);
     return true;
   };
 
@@ -852,99 +862,107 @@ export function ScannerView({
 
   const handleFileUpload = async (e) => {
     const files = [...(e.target.files || [])];
-    if (!files.length) return;
-    const { titleWorker, footerWorker } = await getWorkers();
+    if (!files.length || busyRef.current) return;
+    busyRef.current = true;
+    try {
+      const { titleWorker, footerWorker } = await getWorkers();
 
-    for (const file of files) {
-      await new Promise((resolve) => {
-        const img = new Image();
-        img.onload = async () => {
-          setOcrStatus('scanning');
-          const titleCanvas = makePreprocessedCanvas(
-            img,
-            img.width * 0.05,
-            img.height * 0.04,
-            img.width * 0.85,
-            img.height * 0.11,
-            420,
-            96,
-            { autoInvert: true }
-          );
-          const footerCanvas = makePreprocessedCanvas(
-            img,
-            img.width * 0.03,
-            img.height * 0.88,
-            img.width * 0.52,
-            img.height * 0.11,
-            380,
-            120,
-            { autoInvert: true }
-          );
-          setTitleCropPreview(titleCanvas.toDataURL('image/png'));
-          setFooterCropPreview(footerCanvas.toDataURL('image/png'));
+      for (const file of files) {
+        await new Promise((resolve) => {
+          const img = new Image();
+          img.onload = async () => {
+            try {
+              setOcrStatus('scanning');
+              const titleCanvas = makePreprocessedCanvas(
+                img,
+                img.width * 0.05,
+                img.height * 0.04,
+                img.width * 0.85,
+                img.height * 0.11,
+                420,
+                96,
+                { autoInvert: true }
+              );
+              const footerCanvas = makePreprocessedCanvas(
+                img,
+                img.width * 0.03,
+                img.height * 0.88,
+                img.width * 0.52,
+                img.height * 0.11,
+                380,
+                120,
+                { autoInvert: true }
+              );
+              setTitleCropPreview(titleCanvas.toDataURL('image/png'));
+              setFooterCropPreview(footerCanvas.toDataURL('image/png'));
 
-          const [tRes, fRes] = await Promise.all([
-            titleWorker.recognize(titleCanvas),
-            footerWorker.recognize(footerCanvas),
-          ]);
-          const rawTitle = cleanOcrTitle(tRes?.data?.text || '');
-          const footer = parseFooterPrintInfo(fRes?.data?.text || '');
+              const [tRes, fRes] = await Promise.all([
+                titleWorker.recognize(titleCanvas),
+                footerWorker.recognize(footerCanvas),
+              ]);
+              const rawTitle = cleanOcrTitle(tRes?.data?.text || '');
+              const footer = parseFooterPrintInfo(fRes?.data?.text || '');
 
-          const [exactCard, fuzzyCard] = await Promise.all([
-            footer.setCode && footer.collectorNumber
-              ? fetchExactPrint(footer.setCode, footer.collectorNumber)
-              : Promise.resolve(null),
-            rawTitle.length >= 3 ? fuzzyLookupScryfall(rawTitle) : Promise.resolve(null),
-          ]);
+              const [exactCard, fuzzyCard] = await Promise.all([
+                footer.setCode && footer.collectorNumber
+                  ? fetchExactPrint(footer.setCode, footer.collectorNumber)
+                  : Promise.resolve(null),
+                rawTitle.length >= 3 ? fuzzyLookupScryfall(rawTitle) : Promise.resolve(null),
+              ]);
 
-          let finalCard = null;
-          let source = '';
-          if (fuzzyCard && footer.collectorNumber) {
-            finalCard = await refinePrintByCollectorNumber(fuzzyCard.name, footer.collectorNumber, footer.setCode);
-            if (finalCard) source = 'title+cn';
-          }
-          if (!finalCard && exactCard) {
-            finalCard = exactCard;
-            source = 'exact-print';
-          } else if (!finalCard && fuzzyCard) {
-            finalCard = fuzzyCard;
-            source = 'title';
-          }
+              let finalCard = null;
+              let source = '';
+              if (fuzzyCard && footer.collectorNumber) {
+                finalCard = await refinePrintByCollectorNumber(fuzzyCard.name, footer.collectorNumber, footer.setCode);
+                if (finalCard) source = 'title+cn';
+              }
+              if (!finalCard && exactCard) {
+                finalCard = exactCard;
+                source = 'exact-print';
+              } else if (!finalCard && fuzzyCard) {
+                finalCard = fuzzyCard;
+                source = 'title';
+              }
 
-          recordLog({
-            rawTitle: rawTitle || '—',
-            rawFooter: footer.rawText || '—',
-            matched: finalCard ? `${finalCard.name} (${finalCard.set} #${finalCard.collectorNumber})` : 'No match',
-            source: source || 'miss',
-          });
+              recordLog({
+                rawTitle: rawTitle || '—',
+                rawFooter: footer.rawText || '—',
+                matched: finalCard ? `${finalCard.name} (${finalCard.set} #${finalCard.collectorNumber})` : 'No match',
+                source: source || 'miss',
+              });
 
-          if (finalCard) {
-            setLastDetectedText(finalCard.name);
-            setLastPrintRead(`${finalCard.set} #${finalCard.collectorNumber}`);
-            setLastMatchSource(source);
-            pushCardToQueue(finalCard, { isAuto: false, foilHint: footer.foilHint });
-            setOcrStatus('matched');
-          } else {
-            setOcrStatus('miss');
-          }
-          URL.revokeObjectURL(img.src);
-          resolve();
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(img.src);
-          resolve();
-        };
-        img.src = URL.createObjectURL(file);
-      });
+              if (finalCard) {
+                setLastDetectedText(finalCard.name);
+                setLastPrintRead(`${finalCard.set} #${finalCard.collectorNumber}`);
+                setLastMatchSource(source);
+                pushCardToQueue(finalCard, { isAuto: false, foilHint: footer.foilHint });
+                setOcrStatus('matched');
+              } else {
+                setOcrStatus('miss');
+              }
+            } finally {
+              URL.revokeObjectURL(img.src);
+              resolve();
+            }
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(img.src);
+            resolve();
+          };
+          img.src = URL.createObjectURL(file);
+        });
+      }
+    } finally {
+      busyRef.current = false;
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleManualAdd = async (e) => {
     e.preventDefault();
     if (!manualQuery.trim()) return;
     setOcrStatus('scanning');
-    const direct = manualQuery.trim().match(/^([a-z0-9]{3,4})\s+#?(\d{1,4})$/i);
+    const direct = manualQuery.trim().match(/^([a-z0-9]{3,5})\s+#?([a-z0-9★\-]{1,6})$/i);
     let match = null;
     if (direct) match = await fetchExactPrint(direct[1], direct[2]);
     if (!match) match = await fuzzyLookupScryfall(manualQuery.trim());
@@ -975,7 +993,7 @@ export function ScannerView({
 
   const handleCommit = () => {
     if (queue.length === 0) return;
-    if (scanMode === 'deck' && targetDeckId && onCommitBatchToDeck) {
+    if (scanMode === 'deck' && targetDeckId && decks.some((d) => d.id === targetDeckId) && onCommitBatchToDeck) {
       onCommitBatchToDeck(targetDeckId, queue, alsoAddToVault);
     } else {
       onCommitBatch(queue);
@@ -1937,7 +1955,7 @@ export function ScannerView({
                       <button
                         onClick={() => {
                           setScanMode('collection');
-                          pushCardToQueue(inspectedCard, { isAuto: false });
+                          pushCardToQueue(inspectedCard, { isAuto: false, forceQueue: true });
                           setRightTab('queue');
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium cursor-pointer"

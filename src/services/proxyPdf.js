@@ -353,14 +353,18 @@ export function computeProxyLayout(settings = {}) {
     if (minCardLeft < sqEnd && minCardTop < sqEnd) {
       warnings.push('Top-left card touches the black Silhouette square — lower Inset, reduce Gap/Bleed, or pick 4×2 Landscape / 2×3 Portrait.');
     }
-    if (maxCardRight > paper.w - reg.inset && minCardTop < reg.inset + reg.armLen) {
-      warnings.push('Top-right card enters the L-bracket mark — lower Length/Inset or switch Grid.');
+    if (maxCardRight > paper.w - reg.inset - reg.armLen && minCardTop < reg.inset + reg.armLen) {
+      if (maxCardRight > paper.w - reg.inset || minCardTop < reg.inset + reg.thick) {
+        warnings.push('Top-right card enters the L-bracket mark — lower Length/Inset or switch Grid.');
+      }
     }
-    if (minCardLeft < reg.inset + reg.armLen && maxCardBottom > paper.h - reg.inset) {
-      warnings.push('Bottom-left card enters the L-bracket mark — lower Length/Inset or switch Grid.');
+    if (minCardLeft < reg.inset + reg.armLen && maxCardBottom > paper.h - reg.inset - reg.armLen) {
+      if (minCardLeft < reg.inset + reg.thick || maxCardBottom > paper.h - reg.inset) {
+        warnings.push('Bottom-left card enters the L-bracket mark — lower Length/Inset or switch Grid.');
+      }
     }
-    if (minCardTop < reg.inset || maxCardBottom > paper.h - reg.inset) {
-      warnings.push('Cards cross the top/bottom registration boundary — adjust Inset, Gap, or Orientation.');
+    if (minCardLeft < reg.inset || maxCardRight > paper.w - reg.inset || minCardTop < reg.inset || maxCardBottom > paper.h - reg.inset) {
+      warnings.push('Cards cross the registration boundary — adjust Inset, Gap, or Orientation.');
     }
   } else if (reg?.type === 'cricut') {
     if (
@@ -414,12 +418,24 @@ function resolveImageCandidates(card, highRes = true) {
   return list;
 }
 
-async function loadCorsImage(url) {
+async function loadCorsImage(url, timeoutMs = 12000) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Image load failed'));
+    const timer = setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      reject(new Error('Image load timeout'));
+    }, timeoutMs);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('Image load failed'));
+    };
     img.src = url;
   });
 }
@@ -536,9 +552,15 @@ async function renderCardDataUrl(card, slot, settings, imgCache, mode = 'front')
     ctx.fillStyle = '#000000';
     ctx.fillRect(artX, tbTop, artW, tbH);
     // Micro label in corner for layer identification
+    ctx.save();
+    if (settings.mirrorImage) {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.fillStyle = '#555555';
     ctx.font = `${Math.round(pxPerMm * 1.9)}px sans-serif`;
     ctx.fillText(`MASK · ${(card?.name || '').slice(0, 24)}`, bx + Math.round(pxPerMm * 3.5), by + ch - Math.round(pxPerMm * 1.2));
+    ctx.restore();
     return canvas.toDataURL('image/png');
   }
 
@@ -563,7 +585,8 @@ async function renderCardDataUrl(card, slot, settings, imgCache, mode = 'front')
     const bVal = 100 + Math.max(-25, Math.min(30, Number(settings.brightness) || 0));
     const cVal = 100 + Math.max(-25, Math.min(35, Number(settings.contrast) || 0));
     const sVal = 100 + Math.max(-40, Math.min(30, Number(settings.saturation) || 0));
-    ctx.filter = `brightness(${bVal}%) contrast(${cVal}%) saturate(${sVal}%)`;
+    const supportsCssFilter = typeof ctx.filter === 'string';
+    if (supportsCssFilter) ctx.filter = `brightness(${bVal}%) contrast(${cVal}%) saturate(${sVal}%)`;
 
     ctx.drawImage(img, bx, by, cw, ch);
 
@@ -583,7 +606,29 @@ async function renderCardDataUrl(card, slot, settings, imgCache, mode = 'front')
         ctx.drawImage(img, iw - strip, ih - strip, strip, strip, bx + cw, by + ch, canvas.width - (bx + cw), canvas.height - (by + ch));
       }
     }
-    ctx.filter = 'none';
+    if (supportsCssFilter) {
+      ctx.filter = 'none';
+    } else if (bVal !== 100 || cVal !== 100 || sVal !== 100) {
+      // Fallback pixel adjustment for older iOS Safari without CanvasRenderingContext2D.filter
+      const id = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = id.data;
+      const bf = bVal / 100;
+      const cf = cVal / 100;
+      const sf = sVal / 100;
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i] * bf;
+        let g = d[i + 1] * bf;
+        let b = d[i + 2] * bf;
+        r = (r - 128) * cf + 128;
+        g = (g - 128) * cf + 128;
+        b = (b - 128) * cf + 128;
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        d[i] = Math.max(0, Math.min(255, gray + (r - gray) * sf));
+        d[i + 1] = Math.max(0, Math.min(255, gray + (g - gray) * sf));
+        d[i + 2] = Math.max(0, Math.min(255, gray + (b - gray) * sf));
+      }
+      ctx.putImageData(id, 0, 0);
+    }
     if (settings.darkenLevel && settings.darkenLevel !== 'off') {
       applyDarkenPass(ctx, canvas.width, canvas.height, settings.darkenLevel);
     }
@@ -761,13 +806,28 @@ function drawPageChrome(doc, layout, pageIndex, totalPages, deckName, settings, 
 }
 
 /**
- * Compute duplex-mirrored slot coordinates for back printing so front & back align.
+ * Compute exact duplex-mirrored slot coordinates for back printing so front & back register cleanly.
+ * - Portrait + Long Edge, or Landscape + Short Edge => flip horizontally (left ↔ right)
+ * - Portrait + Short Edge, or Landscape + Long Edge => flip vertically (top ↔ bottom)
  */
-function getMirroredBackSlot(slot, paper, duplexFlip = 'short') {
-  if (duplexFlip === 'long') {
-    return { ...slot, x: paper.w - slot.x - slot.w };
+export function getMirroredBackSlot(slot, paper, duplexFlip = 'short') {
+  const isLandscape = paper.w > paper.h;
+  const flipHorizontal =
+    (duplexFlip === 'long' && !isLandscape) || (duplexFlip === 'short' && isLandscape);
+  if (flipHorizontal) {
+    return {
+      ...slot,
+      x: paper.w - slot.x - slot.w,
+      bleedLeft: slot.bleedRight,
+      bleedRight: slot.bleedLeft,
+    };
   }
-  return { ...slot, x: paper.w - slot.x - slot.w };
+  return {
+    ...slot,
+    y: paper.h - slot.y - slot.h,
+    bleedTop: slot.bleedBottom,
+    bleedBottom: slot.bleedTop,
+  };
 }
 
 /**
@@ -814,6 +874,7 @@ export async function generateProxyPdf({
       const item = slice[i];
       onProgress?.({ done: p * layout.perPage + i, total: cards.length, cardName: item.name });
       const dataUrl = await renderCardDataUrl(item.card, slot, s, imgCache, 'front');
+      const imgAlias = `f-${item.card?.name || item.name}-${item.card?.set || ''}-${item.card?.collectorNumber || ''}-${slot.bleedLeft.toFixed(1)}-${slot.bleedRight.toFixed(1)}-${slot.bleedTop.toFixed(1)}-${slot.bleedBottom.toFixed(1)}`;
       doc.addImage(
         dataUrl,
         'JPEG',
@@ -821,7 +882,7 @@ export async function generateProxyPdf({
         slot.y - slot.bleedTop,
         slot.w + slot.bleedLeft + slot.bleedRight,
         slot.h + slot.bleedTop + slot.bleedBottom,
-        undefined,
+        imgAlias,
         'FAST'
       );
     }
@@ -842,7 +903,7 @@ export async function generateProxyPdf({
           slot.y - slot.bleedTop,
           slot.w + slot.bleedLeft + slot.bleedRight,
           slot.h + slot.bleedTop + slot.bleedBottom,
-          undefined,
+          `m-${p}-${i}`,
           'FAST'
         );
       }
@@ -854,8 +915,14 @@ export async function generateProxyPdf({
     if (s.includeCardBacks) {
       nextPage();
       const backSlots = activeSlots.map((sl) => getMirroredBackSlot(sl, layout.paper, s.duplexFlip));
-      const backUrl = await renderCardDataUrl(slice[0].card, layout.slots[0], s, imgCache, 'back');
+      const backUrlCache = new Map();
       for (const bSlot of backSlots) {
+        const bKey = `${bSlot.bleedLeft.toFixed(2)}-${bSlot.bleedRight.toFixed(2)}-${bSlot.bleedTop.toFixed(2)}-${bSlot.bleedBottom.toFixed(2)}`;
+        let backUrl = backUrlCache.get(bKey);
+        if (!backUrl) {
+          backUrl = await renderCardDataUrl(slice[0].card, bSlot, s, imgCache, 'back');
+          backUrlCache.set(bKey, backUrl);
+        }
         doc.addImage(
           backUrl,
           'JPEG',
@@ -863,7 +930,7 @@ export async function generateProxyPdf({
           bSlot.y - bSlot.bleedTop,
           bSlot.w + bSlot.bleedLeft + bSlot.bleedRight,
           bSlot.h + bSlot.bleedTop + bSlot.bleedBottom,
-          undefined,
+          `back-${bKey}`,
           'FAST'
         );
       }

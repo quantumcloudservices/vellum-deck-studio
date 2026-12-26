@@ -155,6 +155,22 @@ export function loadAccountVault(accountId) {
   }
 }
 
+export async function loadAccountVaultFromIdb(accountId) {
+  try {
+    const db = await openVaultIdb();
+    const data = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(getAccountStorageKey(accountId));
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveAccountVault(accountId, state) {
   mirrorVaultToIdb(accountId, state);
   try {

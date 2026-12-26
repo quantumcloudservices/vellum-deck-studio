@@ -148,6 +148,9 @@ export function AddCardModal({
       setAllocDeckId('');
       setPickingCard(null);
       setQty(1);
+      setFoil(false);
+      setCondition('NM');
+      setHoverPreview(null);
       setShowFilters(mode === 'atlas_pool' || mode === 'atlas_core');
       setBinder(mode === 'atlas_pool' ? 'Atlas Pool' : (binderNames[0] || 'Staples'));
     } else {
@@ -155,6 +158,7 @@ export function AddCardModal({
       setResults([]);
       setError('');
       setPickingCard(null);
+      setHoverPreview(null);
       resetFilters();
     }
   }, [open, mode]);

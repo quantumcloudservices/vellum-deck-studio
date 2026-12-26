@@ -197,6 +197,19 @@ export function CollectionView({
     () => ['All Cards', ...binderNames, 'Foils', 'Favorites'],
     [binderNames]
   );
+  React.useEffect(() => {
+    if (!binderTabs.includes(binderTab)) setBinderTab('All Cards');
+  }, [binderTabs, binderTab]);
+  const liveSetOwned = useMemo(() => {
+    const sets = {};
+    for (const entry of collection) {
+      const code = String(entry.set || getCard(entry.name)?.set || '').toUpperCase();
+      if (!code) continue;
+      if (!sets[code]) sets[code] = new Set();
+      sets[code].add(entry.name.toLowerCase());
+    }
+    return sets;
+  }, [collection, getCard]);
   const activeBinderObj = binders.find((b) => b.name === binderTab) || null;
 
   const toggleColor = (c) => {
@@ -338,7 +351,8 @@ export function CollectionView({
       {showSets && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 p-4 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
           {TRACKED_SETS.map((s) => {
-            const pct = Math.min(100, Math.round((s.baseOwned / s.total) * 100));
+            const ownedCount = liveSetOwned[s.code.toUpperCase()]?.size || 0;
+            const pct = Math.min(100, Math.round((ownedCount / s.total) * 100));
             return (
               <div key={s.code} className="space-y-2">
                 <div className="flex items-baseline justify-between gap-2">
@@ -357,7 +371,7 @@ export function CollectionView({
                   />
                 </div>
                 <div className="font-mono-num text-[10.5px] text-[var(--ink-muted)]">
-                  {s.baseOwned} / {s.total} cards (est.)
+                  {ownedCount} / {s.total} unique owned
                 </div>
               </div>
             );

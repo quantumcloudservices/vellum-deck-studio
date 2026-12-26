@@ -49,7 +49,11 @@ export function normalizeScryfallCard(card) {
   const typeLine = card.type_line || face.type_line || 'Card';
   const superType = getSuperType(typeLine);
   const usd = card.prices?.usd ? parseFloat(card.prices.usd) : null;
-  const usdFoil = card.prices?.usd_foil ? parseFloat(card.prices.usd_foil) : null;
+  const usdFoil = card.prices?.usd_foil
+    ? parseFloat(card.prices.usd_foil)
+    : card.prices?.usd_etched
+    ? parseFloat(card.prices.usd_etched)
+    : null;
   const eur = card.prices?.eur ? parseFloat(card.prices.eur) : null;
   const eurFoil = card.prices?.eur_foil ? parseFloat(card.prices.eur_foil) : null;
   const frameEffects = card.frame_effects || [];
@@ -135,12 +139,18 @@ export async function fetchCardPrints(cardName) {
     const safeName = cardName.replace(/["\\]/g, '').trim();
     if (!safeName) return [];
     const q = `!"${safeName}" game:paper`;
-    const res = await fetch(
-      `https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=prints&order=released`
-    );
-    if (!res.ok) return [];
-    const json = await res.json();
-    const prints = (json.data || [])
+    const allRaw = [];
+    let nextUrl = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=prints&order=released`;
+    let pages = 0;
+    while (nextUrl && pages < 3) {
+      const res = await fetch(nextUrl);
+      if (!res.ok) break;
+      const json = await res.json();
+      if (Array.isArray(json.data)) allRaw.push(...json.data);
+      nextUrl = json.has_more && json.next_page ? json.next_page : null;
+      pages += 1;
+    }
+    const prints = allRaw
       .map(normalizeScryfallCard)
       .filter((p) => p.imageNormal || p.imageSmall);
     if (PRINTS_CACHE.size >= 200) {
@@ -202,7 +212,8 @@ export function parseDecklistText(rawText = '') {
     if (low === 'commander' || low === 'commander:') { currentBoard = 'commander'; continue; }
     if (low === 'sideboard' || low === 'sideboard:' || low === 'sb:') { currentBoard = 'sideboard'; continue; }
     if (low === 'deck' || low === 'deck:' || low === 'main' || low === 'mainboard') { currentBoard = 'main'; continue; }
-    if (low === 'maybeboard' || low === 'considering') continue;
+    if (low === 'maybeboard' || low === 'maybeboard:' || low === 'considering' || low === 'considering:') { currentBoard = 'skip'; continue; }
+    if (currentBoard === 'skip') continue;
 
     // Supports: "4 Lightning Bolt", "1x Sol Ring (CMM) 410", "2 Brainstorm [MH2]"
     const m = line.match(/^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+\d+[a-z★]?)?)?(?:\s+\*F\*)?$/i);
@@ -235,9 +246,15 @@ export async function hydrateCardsFromScryfall(
   { force = false, printPrefs = null } = {}
 ) {
   const cache = { ...existingCache };
+  const cacheLower = {};
+  for (const [k, v] of Object.entries(cache)) cacheLower[k.toLowerCase()] = v;
+  const prefsLower = {};
+  if (printPrefs) {
+    for (const [k, v] of Object.entries(printPrefs)) prefsLower[k.toLowerCase()] = v;
+  }
   const now = Date.now();
-  const toFetch = [...new Set(names)].filter((n) => {
-    const entry = cache[n];
+  const toFetch = [...new Set(names.filter(Boolean))].filter((n) => {
+    const entry = cache[n] || cacheLower[n.toLowerCase()];
     if (force) return true;
     if (!entry?.imageNormal) return true;
     return !entry._ts || now - entry._ts >= PRICE_REFRESH_TTL_MS;
@@ -256,7 +273,7 @@ export async function hydrateCardsFromScryfall(
   for (const chunk of chunks) {
     try {
       const identifiers = chunk.map((name) => {
-        const pref = printPrefs?.[name];
+        const pref = printPrefs?.[name] || prefsLower[name.toLowerCase()];
         if (pref?.set && pref?.collectorNumber) {
           return {
             set: String(pref.set).toLowerCase(),
@@ -560,7 +577,7 @@ export function exportCollectionCSV(entries, getCard) {
   const header = ['Name', 'Qty', 'Finish', 'Condition', 'Binder', 'Set', 'Rarity', 'Unit Price (USD)', 'Total (USD)'];
   const rows = entries.map((e) => {
     const card = getCard(e.name);
-    const unit = e.foil ? (card.usdFoil ?? (card.usd || 0) * 1.6) : (card.usd || 0);
+    const unit = e.foil ? (card.usdFoil ?? (card.usd || 0) * 1.65) : (card.usd || 0);
     return [
       csvEscapeCell(e.name),
       e.qty,

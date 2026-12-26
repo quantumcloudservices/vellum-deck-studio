@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   LayoutGrid,
@@ -56,23 +56,26 @@ import {
   getDeviceId,
   loadAccounts,
   loadAccountVault,
+  loadAccountVaultFromIdb,
   parseVaultBackup,
   renameAccount,
   saveAccountVault,
   setActiveAccountId,
 } from './services/accountService.js';
 import { OverviewView } from './views/OverviewView.jsx';
-import { CollectionView } from './views/CollectionView.jsx';
-import { ScannerView } from './views/ScannerView.jsx';
-import { DecksView } from './views/DecksView.jsx';
-import { SmartDeckView } from './views/SmartDeckView.jsx';
-import { PlaytestView } from './views/PlaytestView.jsx';
-import { TradeListView, decodeTradePayload } from './views/TradeListView.jsx';
-import { BuyListView } from './views/BuyListView.jsx';
-import { AtlasView } from './views/AtlasView.jsx';
-import { AccountView } from './views/AccountView.jsx';
+import { decodeTradePayload } from './services/tradeShare.js';
 import { LandingView } from './views/LandingView.jsx';
-import { CommunityView } from './views/CommunityView.jsx';
+
+const CollectionView = lazy(() => import('./views/CollectionView.jsx').then((m) => ({ default: m.CollectionView })));
+const ScannerView = lazy(() => import('./views/ScannerView.jsx').then((m) => ({ default: m.ScannerView })));
+const DecksView = lazy(() => import('./views/DecksView.jsx').then((m) => ({ default: m.DecksView })));
+const SmartDeckView = lazy(() => import('./views/SmartDeckView.jsx').then((m) => ({ default: m.SmartDeckView })));
+const PlaytestView = lazy(() => import('./views/PlaytestView.jsx').then((m) => ({ default: m.PlaytestView })));
+const TradeListView = lazy(() => import('./views/TradeListView.jsx').then((m) => ({ default: m.TradeListView })));
+const BuyListView = lazy(() => import('./views/BuyListView.jsx').then((m) => ({ default: m.BuyListView })));
+const AtlasView = lazy(() => import('./views/AtlasView.jsx').then((m) => ({ default: m.AtlasView })));
+const AccountView = lazy(() => import('./views/AccountView.jsx').then((m) => ({ default: m.AccountView })));
+const CommunityView = lazy(() => import('./views/CommunityView.jsx').then((m) => ({ default: m.CommunityView })));
 import {
   subscribeMyFriendships,
   subscribeMyTradeProposals,
@@ -177,9 +180,11 @@ export default function App() {
   const [communityInitialTab, setCommunityInitialTab] = useState('feed');
   const [communityPostDraft, setCommunityPostDraft] = useState(null);
   const [communityFriendLookup, setCommunityFriendLookup] = useState(() => {
-    const m = window.location.hash.match(/^#friend=([A-Za-z0-9@._-]{3,80})$/);
-    return m ? decodeURIComponent(m[1]) : '';
+    const m = window.location.hash.match(/^#friend=([A-Za-z0-9@._%-]{3,120})$/);
+    if (!m) return '';
+    try { return decodeURIComponent(m[1]); } catch { return m[1]; }
   });
+  const tradeSnapshotsRef = React.useRef(new Map());
   const [tradeHistory, setTradeHistory] = useState(() => {
     try {
       const raw = localStorage.getItem('vellum_trade_history_v1');
@@ -249,6 +254,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
     setMobileMoreOpen(false);
   }, [view, activeDeckId]);
+
+  useEffect(() => {
+    if (!showInstallModal) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setShowInstallModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showInstallModal]);
 
   useEffect(() => {
     if (!mobileMoreOpen) return;
@@ -329,6 +343,28 @@ export default function App() {
       document.body.style.overflow = '';
     };
   }, [view, inCombatMode]);
+
+  // Recover from IndexedDB mirror if localStorage was empty/evicted on startup
+  const idbCheckedRef = React.useRef(false);
+  useEffect(() => {
+    if (idbCheckedRef.current) return;
+    idbCheckedRef.current = true;
+    if (loadAccountVault(activeAccountId)) return;
+    loadAccountVaultFromIdb(activeAccountId)
+      .then((mirrored) => {
+        if (!mirrored || cloudHydratedUidRef.current) return;
+        if (Array.isArray(mirrored.binders) && mirrored.binders.length) setBinders(mirrored.binders);
+        if (Array.isArray(mirrored.collection)) setCollection(mirrored.collection);
+        if (Array.isArray(mirrored.decks)) setDecks(mirrored.decks);
+        if (Array.isArray(mirrored.wishlist)) setWishlist(mirrored.wishlist);
+        if (Array.isArray(mirrored.atlasPool)) setAtlasPool(mirrored.atlasPool);
+        if (Array.isArray(mirrored.atlasDecks)) setAtlasDecks(mirrored.atlasDecks);
+        if (mirrored.atlasLoadedState && typeof mirrored.atlasLoadedState === 'object') setAtlasLoadedState(mirrored.atlasLoadedState);
+        if (mirrored.printPrefs && typeof mirrored.printPrefs === 'object') setPrintPrefs(mirrored.printPrefs);
+        if (mirrored.customCatalog && typeof mirrored.customCatalog === 'object') setCustomCatalog(mirrored.customCatalog);
+      })
+      .catch(() => {});
+  }, [activeAccountId]);
 
   // Expose active currency for instant formatter switching
   useEffect(() => {
@@ -479,18 +515,22 @@ export default function App() {
     };
   }, [firebaseUser?.uid]);
 
-  // Persist trade history audit log
+  // Persist compact trade history audit log (snapshots live in memory to avoid 5 MB quota blowout)
   useEffect(() => {
     try {
-      localStorage.setItem('vellum_trade_history_v1', JSON.stringify(tradeHistory.slice(0, 15)));
+      const compact = tradeHistory.slice(0, 15).map(({ snapshot: _s, ...rest }) => {
+        void _s;
+        return rest;
+      });
+      localStorage.setItem('vellum_trade_history_v1', JSON.stringify(compact));
     } catch {
       // ignore
     }
   }, [tradeHistory]);
 
-  // Auto-apply completed two-phase trade transfers once per proposal (strictly inside own vault!)
+  // Auto-apply completed two-phase trade transfers once per proposal (strictly inside own vault & after cloud hydration!)
   useEffect(() => {
-    if (!firebaseUser?.uid || !tradeProposals.length) return;
+    if (!firebaseUser?.uid || cloudHydratedUidRef.current !== firebaseUser.uid || !tradeProposals.length) return;
     const myUid = firebaseUser.uid;
     const existingIds = new Set(tradeHistory.map((h) => h.proposalId));
     for (const p of tradeProposals) {
@@ -507,7 +547,7 @@ export default function App() {
       };
       const giveCards = isSender ? p.offerCards || [] : p.requestCards || [];
       const receiveCards = isSender ? p.requestCards || [] : p.offerCards || [];
-      const snapshot = { collection, decks, binders, atlasPool, atlasDecks };
+      tradeSnapshotsRef.current.set(p.id, { collection, decks, binders, atlasPool, atlasDecks });
       const res = applyTradeTransferToVault({
         collection,
         decks,
@@ -533,11 +573,13 @@ export default function App() {
           gaveCount: giveCards.reduce((s, c) => s + (Number(c.q) || 1), 0),
           receivedCount: receiveCards.reduce((s, c) => s + (Number(c.q) || 1), 0),
           appliedAt: new Date().toISOString(),
-          snapshot,
+          canUndo: true,
         },
         ...prev,
       ]);
-      updateTradeProposal(p.id, { [appliedKey]: true }).catch(() => {});
+      updateTradeProposal(p.id, { [appliedKey]: true }).catch((err) => {
+        notify(`Trade synced locally, but cloud flag failed: ${err?.message || 'retrying on reload'}`);
+      });
       notify(
         res.warnings?.length
           ? `Trade synced! Note: ${res.warnings[0]}`
@@ -549,14 +591,20 @@ export default function App() {
 
   const handleUndoTrade = useCallback(
     (proposalId) => {
+      const snap = tradeSnapshotsRef.current.get(proposalId);
       const entry = tradeHistory.find((h) => h.proposalId === proposalId);
-      if (!entry?.snapshot) return;
-      setCollection(entry.snapshot.collection);
-      setDecks(entry.snapshot.decks);
-      setBinders(entry.snapshot.binders);
-      setAtlasPool(entry.snapshot.atlasPool);
-      setAtlasDecks(entry.snapshot.atlasDecks);
-      setTradeHistory((prev) => prev.map((h) => (h.proposalId === proposalId ? { ...h, snapshot: null } : h)));
+      const restored = snap || entry?.snapshot;
+      if (!restored) {
+        notify('Undo is only available during the current session after a trade completes.');
+        return;
+      }
+      setCollection(restored.collection);
+      setDecks(restored.decks);
+      setBinders(restored.binders);
+      setAtlasPool(restored.atlasPool);
+      setAtlasDecks(restored.atlasDecks);
+      tradeSnapshotsRef.current.delete(proposalId);
+      setTradeHistory((prev) => prev.map((h) => (h.proposalId === proposalId ? { ...h, snapshot: null, canUndo: false } : h)));
       notify('Reverted vault changes from that trade.');
     },
     [tradeHistory, notify]
@@ -565,17 +613,18 @@ export default function App() {
   const communityBadgeCount = useMemo(() => {
     if (!firebaseUser?.uid) return 0;
     const reqs = friendships.filter((f) => f.status === 'pending' && f.toUid === firebaseUser.uid).length;
-    const props = tradeProposals.filter(
-      (p) =>
-        (p.status === 'pending' && p.toUid === firebaseUser.uid) ||
-        p.status === 'countered' ||
+    const props = tradeProposals.filter((p) => {
+      const lastActor = p.lastActionBy || p.fromUid;
+      return (
+        ((p.status === 'pending' || p.status === 'countered') && lastActor !== firebaseUser.uid) ||
         (p.status === 'accepted' &&
           ((p.fromUid === firebaseUser.uid && !p.fromConfirmed) || (p.toUid === firebaseUser.uid && !p.toConfirmed)))
-    ).length;
+      );
+    }).length;
     return reqs + props;
   }, [firebaseUser?.uid, friendships, tradeProposals]);
 
-  // Check cloud vault status automatically once per signed-in UID (never silently overwrites!)
+  // Hydrate cloud vault automatically once per signed-in UID (covers reloads & Google redirect sign-in!)
   useEffect(() => {
     if (!firebaseUser || checkedCloudUidRef.current === firebaseUser.uid) return;
     checkedCloudUidRef.current = firebaseUser.uid;
@@ -583,7 +632,10 @@ export default function App() {
       .then((data) => {
         if (!data) {
           setOnboardingPrompt({ user: firebaseUser });
+          setCloudSyncStatus('idle');
         } else {
+          applyCloudDataToState(data);
+          cloudHydratedUidRef.current = firebaseUser.uid;
           setLastSyncedAt(data.updatedAt || null);
           setCloudSyncStatus('synced');
         }
@@ -591,7 +643,7 @@ export default function App() {
       .catch(() => {
         setCloudSyncStatus('error');
       });
-  }, [firebaseUser]);
+  }, [firebaseUser, applyCloudDataToState]);
 
   // Debounced auto-sync to Firestore ONLY after cloud hydration/onboarding choice completed
   useEffect(() => {
@@ -758,6 +810,8 @@ export default function App() {
       setAtlasPool([]);
       setAtlasDecks([]);
       setAtlasLoadedState({});
+      setPrintPrefs({});
+      setCustomCatalog({});
       setActiveDeckId(null);
       setOnboardingPrompt(null);
       if (firebaseUser) {
@@ -941,6 +995,12 @@ export default function App() {
 
   const loadVaultIntoState = useCallback((acctId, isBrandNew = false) => {
     const saved = loadAccountVault(acctId);
+    setBuyListScope('all');
+    setInspectingCard(null);
+    setSharedDeck(null);
+    setSharedTrade(null);
+    setAtlasPlaytestDeck(null);
+    setActiveDeckId(null);
     if (saved) {
       setBinders(saved.binders ?? INITIAL_BINDERS);
       setCollection(saved.collection ?? []);
@@ -949,21 +1009,24 @@ export default function App() {
       setAtlasPool(saved.atlasPool ?? []);
       setAtlasDecks(saved.atlasDecks ?? []);
       setAtlasLoadedState(saved.atlasLoadedState ?? {});
+      setPrintPrefs(saved.printPrefs ?? {});
       setCustomCatalog(saved.customCatalog ?? {});
-      setActiveDeckId(null);
-      if (saved.decks?.[0]?.id) setPlaytestDeckId(saved.decks[0].id);
-    } else if (isBrandNew) {
-      setBinders([
-        { id: `binder-${Date.now()}`, name: 'Staples', description: 'Personal vault', color: '#2864a8', tradable: false },
-      ]);
+      setPlaytestDeckId(saved.decks?.[0]?.id || null);
+    } else {
+      setBinders(
+        isBrandNew
+          ? [{ id: `binder-${Date.now()}`, name: 'Staples', description: 'Personal vault', color: '#2864a8', tradable: false }]
+          : INITIAL_BINDERS
+      );
       setCollection([]);
       setDecks([]);
       setWishlist([]);
       setAtlasPool([]);
       setAtlasDecks([]);
       setAtlasLoadedState({});
+      setPrintPrefs({});
       setCustomCatalog({});
-      setActiveDeckId(null);
+      setPlaytestDeckId(null);
     }
   }, []);
 
@@ -994,14 +1057,42 @@ export default function App() {
     setAccounts(nextList);
   }, []);
 
-  // React to #trade=... share links dynamically
+  // React to share & deep-link hashes dynamically
   useEffect(() => {
     const onHash = () => {
-      const decoded = decodeTradePayload(window.location.hash);
+      const h = window.location.hash;
+      const decoded = decodeTradePayload(h);
       if (decoded) {
         setSharedTrade(decoded);
         setView('tradelist');
+        return;
       }
+      const deckPayload = decodeDeckPayload(h);
+      if (deckPayload) {
+        setSharedDeck(deckPayload);
+        setView('decks');
+        return;
+      }
+      if (parseInviteHash(h)) {
+        setView('playtest');
+        return;
+      }
+      const friendMatch = h.match(/^#friend=([A-Za-z0-9@._%-]{3,120})$/);
+      if (friendMatch) {
+        try { setCommunityFriendLookup(decodeURIComponent(friendMatch[1])); } catch { setCommunityFriendLookup(friendMatch[1]); }
+        setCommunityInitialTab('friends');
+        setView('community');
+        return;
+      }
+      const hashRoutes = {
+        '#community': 'community',
+        '#scan': 'scanner',
+        '#brew': 'smartbrew',
+        '#collection': 'collection',
+        '#atlas': 'atlas',
+        '#account': 'account',
+      };
+      if (hashRoutes[h]) setView(hashRoutes[h]);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -1069,7 +1160,12 @@ export default function App() {
     ...collection.map((e) => e.name),
     ...wishlist.map((w) => w.name),
     ...decks.flatMap((d) => d.cards.map((c) => c.name)),
-  ];
+    ...atlasPool.map((p) => p.name),
+    ...atlasDecks.flatMap((d) => [
+      ...(d.coreCards || []).map((c) => c.name),
+      ...(d.poolCards || []).map((c) => (typeof c === 'string' ? c : c.name)),
+    ]),
+  ].filter(Boolean);
 
   const runDailyPriceRefresh = useCallback(async ({ force = false, quiet = true } = {}) => {
     setSyncState('syncing');
@@ -1138,6 +1234,14 @@ export default function App() {
         defense: live.defense ?? seed.defense ?? null,
         usd: live.usd ?? seed.usd ?? 0,
         usdFoil: live.usdFoil ?? seed.usdFoil,
+        eur: live.eur ?? seed.eur,
+        eurFoil: live.eurFoil ?? seed.eurFoil,
+        releasedAt: live.releasedAt ?? seed.releasedAt ?? '',
+        borderColor: live.borderColor ?? seed.borderColor ?? 'black',
+        frameEffects: live.frameEffects?.length ? live.frameEffects : seed.frameEffects ?? [],
+        promoTypes: live.promoTypes?.length ? live.promoTypes : seed.promoTypes ?? [],
+        finishes: live.finishes?.length ? live.finishes : seed.finishes ?? [],
+        backFace: live.backFace ?? seed.backFace ?? null,
         legalities: { ...(seed.legalities || {}), ...(live.legalities || {}) },
         imageNormal: live.imageNormal ?? null,
         imageSmall: live.imageSmall ?? null,
@@ -1296,23 +1400,34 @@ export default function App() {
           const foil = Boolean(e.foil);
           const condition = e.condition || 'NM';
           const binder = e.binder || binders[0]?.name || 'Staples';
+          const setCode = e.set || '';
+          const collectorNumber = e.collectorNumber ? String(e.collectorNumber) : '';
+          const finish = e.finish || (foil ? 'foil' : 'nonfoil');
+          const treatment = e.treatment || '';
           const idx = next.findIndex(
             (x) =>
               x.name.toLowerCase() === e.name.toLowerCase() &&
               Boolean(x.foil) === foil &&
               x.condition === condition &&
-              (x.binder || '').toLowerCase() === binder.toLowerCase()
+              (x.binder || '').toLowerCase() === binder.toLowerCase() &&
+              (!setCode || !x.set || (x.set === setCode && String(x.collectorNumber || '') === collectorNumber))
           );
           if (idx >= 0) {
-            next[idx] = { ...next[idx], qty: next[idx].qty + qty };
+            next[idx] = {
+              ...next[idx],
+              qty: next[idx].qty + qty,
+              ...(setCode ? { set: setCode, collectorNumber, finish, treatment } : {}),
+            };
           } else {
             next.unshift({
               id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               name: e.name,
               qty,
               foil,
+              finish,
               condition,
               binder,
+              ...(setCode ? { set: setCode, collectorNumber, treatment } : {}),
               favorite: false,
               addedAt: new Date().toISOString().slice(0, 10),
             });
@@ -1350,6 +1465,8 @@ export default function App() {
                   qty: Math.max(1, e.qty || 1),
                   board,
                   proxy: Boolean(e.proxy),
+                  ...(e.set ? { set: e.set, collectorNumber: e.collectorNumber ? String(e.collectorNumber) : '' } : {}),
+                  ...(e.foil ? { foil: true } : {}),
                 });
               }
             }
@@ -1389,6 +1506,8 @@ export default function App() {
           qty: Math.max(1, e.qty || 1),
           board: e.board || 'main',
           proxy: Boolean(e.proxy),
+          ...(e.set ? { set: e.set, collectorNumber: e.collectorNumber ? String(e.collectorNumber) : '' } : {}),
+          ...(e.foil ? { foil: true } : {}),
         })),
       };
       setDecks((prev) => [newDeck, ...prev]);
@@ -1408,18 +1527,29 @@ export default function App() {
   );
 
   const handleAddCardToDeck = useCallback(
-    (deckId, cardName, qty = 1, board = 'main') => {
+    (deckId, cardName, qty = 1, board = 'main', opts = {}) => {
       setLastAddedDeckCard({ deckId, name: cardName, ts: Date.now() });
+      const printPatch = opts?.set
+        ? {
+            set: opts.set,
+            collectorNumber: opts.collectorNumber ? String(opts.collectorNumber) : '',
+            ...(opts.foil ? { foil: true } : {}),
+            ...(opts.finish ? { finish: opts.finish } : {}),
+            ...(opts.treatment ? { treatment: opts.treatment } : {}),
+          }
+        : opts?.foil
+        ? { foil: true, finish: opts.finish || 'foil' }
+        : {};
       setDecks((prev) =>
         prev.map((d) => {
           if (d.id !== deckId) return d;
-          const idx = d.cards.findIndex((c) => c.name === cardName && c.board === board);
+          const idx = d.cards.findIndex((c) => c.name.toLowerCase() === cardName.toLowerCase() && c.board === board);
           let nextCards;
           if (idx >= 0) {
             nextCards = [...d.cards];
-            nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + qty };
+            nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + qty, ...printPatch };
           } else {
-            nextCards = [...d.cards, { name: cardName, qty, board, proxy: false }];
+            nextCards = [...d.cards, { name: cardName, qty, board, proxy: false, ...printPatch }];
           }
           return {
             ...d,
@@ -2145,6 +2275,7 @@ export default function App() {
         history.replaceState(null, '', window.location.pathname);
       }
       setActiveDeckId(copyId);
+      setView('decks');
       notify(`Saved a copy of "${deckObj.name}" to your Decks`);
     },
     [notify]
@@ -2194,7 +2325,7 @@ export default function App() {
       }));
     }
     if (addModal.mode === 'deck' && addModal.deckId) {
-      handleAddCardToDeck(addModal.deckId, card.name, opts.qty);
+      handleAddCardToDeck(addModal.deckId, card.name, opts.qty, 'main', mergedOpts);
     } else if (addModal.mode === 'atlas_pool') {
       handleAddToAtlasPool(card, 1, mergedOpts);
     } else if (addModal.mode === 'atlas_core' && addModal.deckId) {
@@ -2205,14 +2336,21 @@ export default function App() {
       const isPoolAlloc = opts.allocation === 'atlas_pool' || opts.allocation === 'atlas_deck_pool';
       handleAddCollectionEntry(card.name, { ...mergedOpts, qty: isPoolAlloc ? 1 : opts.qty });
       if (opts.allocation === 'regular_deck' && opts.allocDeckId) {
-        handleAddCardToDeck(opts.allocDeckId, card.name, opts.qty);
+        handleAddCardToDeck(opts.allocDeckId, card.name, opts.qty, 'main', mergedOpts);
       } else if (opts.allocation === 'atlas_pool') {
         handleAddToAtlasPool(card, 1, { ...mergedOpts, skipCollection: true });
       } else if (opts.allocation === 'atlas_core' && opts.allocDeckId) {
         handleAddCoreCardToAtlasDeck(opts.allocDeckId, card, opts.qty, { ...mergedOpts, skipCollection: true });
       } else if (opts.allocation === 'atlas_deck_pool' && opts.allocDeckId) {
         handleAddToAtlasPool(card, 1, { ...mergedOpts, skipCollection: true });
-        handleTogglePoolCardInAtlasDeck(opts.allocDeckId, card.name);
+        setAtlasDecks((prev) =>
+          prev.map((d) => {
+            if (d.id !== opts.allocDeckId) return d;
+            const list = d.poolCards || [];
+            if (list.some((p) => (typeof p === 'string' ? p : p.name).toLowerCase() === card.name.toLowerCase())) return d;
+            return { ...d, poolCards: [...list, { name: card.name, qty: 1 }] };
+          })
+        );
       }
     }
     setAddModal({ open: false, mode: 'collection', deckId: null });
@@ -2470,7 +2608,7 @@ export default function App() {
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col lg:flex-row">
       {/* Desktop Left Sidebar (hidden in Playtest Combat Mode) */}
       {!hideAppChrome && (
-      <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:z-30 border-r border-[var(--line)] glass-panel">
+      <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:z-30 border-r border-[var(--line)] glass-panel">
         {/* Brand */}
         <div className="px-5 pt-6 pb-5 flex items-center justify-between">
           <button
@@ -2619,8 +2757,12 @@ export default function App() {
               <div className="font-mono-num text-[9.5px] text-[var(--ink-muted)] truncate">
                 {firebaseUser
                   ? cloudSyncStatus === 'syncing'
-                    ? 'Syncing…'
-                    : 'Cloud · Synced'
+                    ? 'Cloud · Syncing…'
+                    : cloudSyncStatus === 'error'
+                    ? 'Cloud · Sync issue'
+                    : cloudSyncStatus === 'synced'
+                    ? 'Cloud · Synced'
+                    : 'Cloud · Connecting…'
                   : `Guest · ${deviceId.slice(-4).toUpperCase()}`}
               </div>
             </div>
@@ -2782,6 +2924,13 @@ export default function App() {
             : 'flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-4 sm:pt-6 lg:pt-9 pb-28 lg:pb-12 max-w-[1440px] w-full mx-auto'
         }
       >
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-24 text-[13px] font-mono-num text-[var(--ink-muted)]">
+              Loading view…
+            </div>
+          }
+        >
         {view === 'overview' && (
           <>
             {!firebaseUser && firebaseConfig && showSignInBanner && (
@@ -2817,6 +2966,8 @@ export default function App() {
               </div>
             )}
             <OverviewView
+            key={currency}
+            activeAccountId={activeAccountId}
             collection={collection}
             decks={decks}
             getCard={getCard}
@@ -2995,6 +3146,7 @@ export default function App() {
             initialSubTab={communityInitialTab}
             initialFriendLookup={communityFriendLookup}
             initialPostDraft={communityPostDraft}
+            onClearPostDraft={() => setCommunityPostDraft(null)}
           />
         )}
 
@@ -3150,6 +3302,7 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        </Suspense>
         {!hideAppChrome && (
           <footer className="mt-12 pt-5 border-t border-[var(--line)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
             <span>
@@ -3418,7 +3571,11 @@ export default function App() {
                         {firebaseUser
                           ? cloudSyncStatus === 'syncing'
                             ? 'Syncing vault…'
-                            : 'Cloud synced · Tap to manage'
+                            : cloudSyncStatus === 'error'
+                            ? 'Sync issue · Tap to retry'
+                            : cloudSyncStatus === 'synced'
+                            ? 'Cloud synced · Tap to manage'
+                            : 'Connecting cloud… · Tap to manage'
                           : `Guest device · ${deviceId.slice(-4).toUpperCase()}`}
                       </div>
                     </div>
@@ -3651,6 +3808,7 @@ export default function App() {
               <button
                 onClick={() => setShowInstallModal(false)}
                 className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+                aria-label="Close install instructions"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3684,7 +3842,7 @@ export default function App() {
       {/* Subtle Toast Notification */}
       {toast && (
         <div
-          className="animate-modal fixed top-16 lg:top-auto lg:bottom-6 right-4 lg:right-6 left-4 lg:left-auto z-50 inline-flex items-center justify-center lg:justify-start gap-2 px-4 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium"
+          className="animate-modal fixed top-[calc(env(safe-area-inset-top,0px)+64px)] lg:top-auto lg:bottom-6 right-4 lg:right-6 left-4 lg:left-auto z-50 pointer-events-none inline-flex items-center justify-center lg:justify-start gap-2 px-4 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium"
           style={{ boxShadow: 'var(--shadow-float)' }}
           role="status"
         >

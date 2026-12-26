@@ -86,8 +86,23 @@ export function ImportExportModal({
 
   const fileInputRef = useRef(null);
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        setRawText('');
+        setFileResult(null);
+        setReviewedEntries([]);
+        setResolvedCache({});
+        setFixingIdx(null);
+        setError('');
+        setStep('input');
+      }
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setTab(initialTab);
     setStep('input');
     setReviewedEntries([]);
@@ -296,7 +311,11 @@ export function ImportExportModal({
 
   const handleRemoveReviewRow = (idx) => {
     setReviewedEntries((prev) => prev.filter((_, i) => i !== idx));
-    if (fixingIdx === idx) setFixingIdx(null);
+    setFixingIdx((cur) => {
+      if (cur === null) return null;
+      if (cur === idx) return null;
+      return cur > idx ? cur - 1 : cur;
+    });
     hideHover();
   };
 

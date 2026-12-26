@@ -316,6 +316,24 @@ function getVoiceKey(cfg) {
   return `${cfg.engine}|${voice}`;
 }
 
+const OPENAI_SENTIMENT_INSTRUCTIONS = {
+  entrance: 'Speak like a booming, electric WWE Royal Rumble ring announcer introducing a surprise legend walking through the curtain. Big dramatic anticipation, natural breath, rising stadium energy, zero robotic tone.',
+  hype: 'Speak like an ecstatic, breathless pro-wrestling play-by-play commentator losing his mind over a huge play! High authentic vocal energy, real inflection, passionate crowd-level excitement.',
+  dramatic: 'Speak like a stunned ringside commentator witnessing a shocking knockout or elimination! Urgent, intense, dramatic pauses, authentic human shock.',
+  victory: 'Speak like a triumphant championship announcer calling the final bell! Celebratory roar, huge smile in the voice, thrilling climax.',
+  defeat: 'Speak like a sympathetic, disappointed ringside commentator reacting to a tough upset loss. Slower cadence, softer tone, genuine emotion.',
+  calm: 'Speak like a smooth, warm, charismatic sports commentator narrating setup between big moments. Conversational and natural.',
+};
+
+const ELEVEN_SENTIMENT_SETTINGS = {
+  entrance: { stability: 0.30, similarity_boost: 0.78, style: 0.78, use_speaker_boost: true },
+  hype: { stability: 0.25, similarity_boost: 0.76, style: 0.88, use_speaker_boost: true },
+  dramatic: { stability: 0.32, similarity_boost: 0.78, style: 0.72, use_speaker_boost: true },
+  victory: { stability: 0.28, similarity_boost: 0.78, style: 0.85, use_speaker_boost: true },
+  defeat: { stability: 0.52, similarity_boost: 0.80, style: 0.45, use_speaker_boost: true },
+  calm: { stability: 0.48, similarity_boost: 0.78, style: 0.32, use_speaker_boost: true },
+};
+
 async function fetchDecodedBuffer(text, sentiment, signal = null) {
   const cfg = getCasterConfig();
   const voice =
@@ -340,19 +358,54 @@ async function fetchDecodedBuffer(text, sentiment, signal = null) {
   }
 
   const job = (async () => {
-    const base = getRelayBaseUrl();
-    const doFetch = () =>
-      fetch(`${base}/__caster/tts`, {
+    let res;
+    if (cfg.engine === 'openai' && apiKey) {
+      res = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, sentiment, engine: cfg.engine, voice, apiKey }),
+        headers: {
+          Authorization: `Bearer ${String(apiKey).trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini-tts',
+          voice: OPENAI_VOICE_PRESETS.some((p) => p.id === voice) ? voice : 'onyx',
+          input: text,
+          instructions: OPENAI_SENTIMENT_INSTRUCTIONS[sentiment] || OPENAI_SENTIMENT_INSTRUCTIONS.calm,
+          response_format: 'mp3',
+        }),
         signal,
       });
-    let res = await doFetch();
-    // Handle Render free-tier cold start cleanly with one brief retry
-    if ((res.status === 503 || res.status === 502) && !signal?.aborted) {
-      await new Promise((r) => setTimeout(r, 2200));
+    } else if (cfg.engine === 'elevenlabs' && apiKey) {
+      const voiceId = /^[A-Za-z0-9]{10,40}$/.test(voice) ? voice : 'pNInz6obpgDQGcFmaJgB';
+      res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': String(apiKey).trim(),
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text,
+          model_id: 'eleven_multilingual_v2',
+          voice_settings: ELEVEN_SENTIMENT_SETTINGS[sentiment] || ELEVEN_SENTIMENT_SETTINGS.calm,
+        }),
+        signal,
+      });
+    } else {
+      const base = getRelayBaseUrl();
+      const doFetch = () =>
+        fetch(`${base}/__caster/tts`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, sentiment, engine: 'local', voice }),
+          signal,
+        });
       res = await doFetch();
+      // Handle Render free-tier cold start cleanly with one brief retry
+      if ((res.status === 503 || res.status === 502) && !signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 2200));
+        res = await doFetch();
+      }
     }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -416,11 +469,13 @@ function playDecodedBuffer(decoded) {
 
 // Pre-warm the most frequent reaction clips into memory in the background (1 at a time to avoid throttling!)
 let warmingUp = false;
+let warmupBackoffUntil = 0;
 export async function warmupCasterPool() {
-  if (warmingUp || typeof window === 'undefined') return;
+  if (warmingUp || typeof window === 'undefined' || Date.now() < warmupBackoffUntil) return;
   const cfg = getCasterConfig();
   if (cfg.engine !== 'local') return; // don't spend paid API credits warming up unrequested clips
   warmingUp = true;
+  let consecutiveFailures = 0;
   try {
     const queue = [
       ['hype', INSTANT_REACTION_POOL.cast[0]],
@@ -437,8 +492,13 @@ export async function warmupCasterPool() {
     for (const [sent, phrase] of queue) {
       try {
         await fetchDecodedBuffer(phrase, sent);
+        consecutiveFailures = 0;
       } catch {
-        // skip transient rate-limit and keep going
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2) {
+          warmupBackoffUntil = Date.now() + 60_000;
+          break;
+        }
       }
     }
   } finally {
@@ -642,7 +702,7 @@ export function announceAction(enabled, event, data = {}, { interrupt = true } =
 
   if (interrupt) stopCaster();
   const controller = new AbortController();
-  activeFetchAbort = controller;
+  if (interrupt || !activeFetchAbort) activeFetchAbort = controller;
 
   const cfg = getCasterConfig();
   const voiceKey = `${getVoiceKey(cfg)}|${call.sentiment}|`;

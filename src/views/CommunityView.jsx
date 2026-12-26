@@ -99,6 +99,7 @@ export function CommunityView({
   initialSubTab = 'feed',
   initialFriendLookup = '',
   initialPostDraft = null,
+  onClearPostDraft,
 }) {
   const [subTab, setSubTab] = useState(initialSubTab); // 'feed' | 'messages' | 'trades' | 'proposals' | 'friends'
   const [myProfile, setMyProfile] = useState(null);
@@ -127,7 +128,7 @@ export function CommunityView({
   const [feedLoading, setFeedLoading] = useState(false);
   const [postMetaMap, setPostMetaMap] = useState({}); // postId -> { comments, likeCount, likedByMe }
   const [openCommentsId, setOpenCommentsId] = useState(null);
-  const [commentDraft, setCommentDraft] = useState('');
+  const [commentDrafts, setCommentDrafts] = useState({}); // postId -> draft text
 
   // Composer
   const [composeKind, setComposeKind] = useState(initialPostDraft?.kind || 'note');
@@ -182,7 +183,7 @@ export function CommunityView({
           const suggested = normalizeHandle(
             (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'player')
           );
-          setHandleInput(suggested.length >= 3 ? suggested : 'player_' + firebaseUser.uid.slice(0, 4));
+          setHandleInput(suggested.length >= 3 ? suggested : `player_${firebaseUser.uid.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6)}`);
         }
       })
       .catch(() => {})
@@ -284,12 +285,13 @@ export function CommunityView({
 
   const pendingProposalsCount = useMemo(
     () =>
-      (proposals || []).filter(
-        (p) =>
-          (p.status === 'pending' && p.toUid === firebaseUser?.uid) ||
-          p.status === 'countered' ||
+      (proposals || []).filter((p) => {
+        const lastActor = p.lastActionBy || p.fromUid;
+        return (
+          ((p.status === 'pending' || p.status === 'countered') && lastActor !== firebaseUser?.uid) ||
           (p.status === 'accepted' && ((p.fromUid === firebaseUser?.uid && !p.fromConfirmed) || (p.toUid === firebaseUser?.uid && !p.toConfirmed)))
-      ).length,
+        );
+      }).length,
     [proposals, firebaseUser?.uid]
   );
 
@@ -448,6 +450,7 @@ export function CommunityView({
       setComposeBody('');
       setComposeDeckId('');
       setComposeKind('note');
+      onClearPostDraft?.();
       onNotify?.('Shared to Community feed!');
     } catch (err) {
       setErrorMsg(err?.message || 'Could not publish post.');
@@ -488,14 +491,15 @@ export function CommunityView({
   };
 
   const handleAddComment = async (postId) => {
-    if (!commentDraft.trim()) return;
+    const draft = String(commentDrafts[postId] || '');
+    if (!draft.trim()) return;
     try {
-      const added = await addPostComment(postId, myProfile, commentDraft);
+      const added = await addPostComment(postId, myProfile, draft);
       setPostMetaMap((prev) => {
         const cur = prev[postId] || { comments: [], likeCount: 0, likedByMe: false };
         return { ...prev, [postId]: { ...cur, comments: [...cur.comments, added] } };
       });
-      setCommentDraft('');
+      setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
     } catch (err) {
       setErrorMsg(err?.message || 'Could not post comment.');
     }
@@ -1018,9 +1022,14 @@ export function CommunityView({
                           <button
                             type="button"
                             onClick={async () => {
-                              await deleteCommunityPost(post.id);
-                              setPosts((p) => p.filter((x) => x.id !== post.id));
-                              onNotify?.('Post deleted');
+                              if (!window.confirm('Delete this post from the Community feed?')) return;
+                              try {
+                                await deleteCommunityPost(post.id);
+                                setPosts((p) => p.filter((x) => x.id !== post.id));
+                                onNotify?.('Post deleted');
+                              } catch (err) {
+                                setErrorMsg(err?.message || 'Could not delete post.');
+                              }
                             }}
                             className="p-1.5 rounded-full text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
                             title="Delete post"
@@ -1032,8 +1041,12 @@ export function CommunityView({
                           <button
                             type="button"
                             onClick={async () => {
-                              await submitReport({ reporterUid: firebaseUser.uid, targetType: 'post', targetId: post.id, reason: 'Reported from feed' });
-                              onNotify?.('Report sent for review.');
+                              try {
+                                await submitReport({ reporterUid: firebaseUser.uid, targetType: 'post', targetId: post.id, reason: 'Reported from feed' });
+                                onNotify?.('Report sent for review.');
+                              } catch (err) {
+                                setErrorMsg(err?.message || 'Could not submit report.');
+                              }
                             }}
                             className="p-1.5 rounded-full text-[var(--ink-muted)] hover:text-[var(--warning)] cursor-pointer"
                             title="Report post"
@@ -1158,14 +1171,18 @@ export function CommunityView({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await deletePostComment(post.id, c.id);
-                                  setPostMetaMap((prev) => ({
-                                    ...prev,
-                                    [post.id]: {
-                                      ...prev[post.id],
-                                      comments: prev[post.id].comments.filter((x) => x.id !== c.id),
-                                    },
-                                  }));
+                                  try {
+                                    await deletePostComment(post.id, c.id);
+                                    setPostMetaMap((prev) => ({
+                                      ...prev,
+                                      [post.id]: {
+                                        ...prev[post.id],
+                                        comments: (prev[post.id]?.comments || []).filter((x) => x.id !== c.id),
+                                      },
+                                    }));
+                                  } catch (err) {
+                                    setErrorMsg(err?.message || 'Could not delete comment.');
+                                  }
                                 }}
                                 className="text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer shrink-0"
                               >
@@ -1176,8 +1193,8 @@ export function CommunityView({
                         ))}
                         <div className="flex items-center gap-2 pt-1">
                           <input
-                            value={commentDraft}
-                            onChange={(e) => setCommentDraft(e.target.value)}
+                            value={commentDrafts[post.id] || ''}
+                            onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
                             onKeyDown={(e) => e.key === 'Enter' && handleAddComment(post.id)}
                             placeholder="Write a comment…"
                             className="flex-1 px-3 py-1.5 rounded-full bg-[var(--bg)] border border-[var(--line-strong)] text-[12.5px]"
@@ -1655,32 +1672,50 @@ export function CommunityView({
                   decks={decks}
                   atlasDecks={atlasDecks}
                   atlasPool={atlasPool}
-                  onAccept={(id) => updateTradeProposal(id, { status: 'accepted' }).then(() => onNotify?.('Trade accepted! Choose routing & confirm once cards change hands.'))}
-                  onDecline={(id) => updateTradeProposal(id, { status: 'declined' }).then(() => onNotify?.('Trade declined'))}
-                  onCancel={(id) => updateTradeProposal(id, { status: 'cancelled' }).then(() => onNotify?.('Proposal cancelled'))}
+                  onAccept={(id) =>
+                    updateTradeProposal(id, { status: 'accepted', lastActionBy: firebaseUser.uid })
+                      .then(() => onNotify?.('Trade accepted! Choose routing & confirm once cards change hands.'))
+                      .catch((err) => setErrorMsg(err?.message || 'Could not accept trade.'))
+                  }
+                  onDecline={(id) =>
+                    updateTradeProposal(id, { status: 'declined', lastActionBy: firebaseUser.uid })
+                      .then(() => onNotify?.('Trade declined'))
+                      .catch((err) => setErrorMsg(err?.message || 'Could not decline trade.'))
+                  }
+                  onCancel={(id) =>
+                    updateTradeProposal(id, { status: 'cancelled', lastActionBy: firebaseUser.uid })
+                      .then(() => onNotify?.('Proposal cancelled'))
+                      .catch((err) => setErrorMsg(err?.message || 'Could not cancel proposal.'))
+                  }
                   onCounter={(orig, cash, note) =>
                     updateTradeProposal(orig.id, {
                       status: 'countered',
-                      cashAdjustmentUsd: cash,
-                      note: note || orig.note,
+                      lastActionBy: firebaseUser.uid,
+                      cashAdjustmentUsd: Number(cash) || 0,
+                      note: String(note || orig.note || '').slice(0, 400),
                       fromConfirmed: false,
                       toConfirmed: false,
-                    }).then(() => onNotify?.('Counter-offer sent!'))
+                    })
+                      .then(() => onNotify?.('Counter-offer sent!'))
+                      .catch((err) => setErrorMsg(err?.message || 'Could not send counter-offer.'))
                   }
                   onUpdateRouting={(id, sideKey, routing) =>
                     updateTradeProposal(id, { [sideKey]: routing })
+                      .catch((err) => setErrorMsg(err?.message || 'Could not save routing.'))
                   }
                   onConfirmComplete={(orig, myConfirmKey, otherAlreadyConfirmed) =>
                     updateTradeProposal(orig.id, {
                       [myConfirmKey]: true,
                       ...(otherAlreadyConfirmed ? { status: 'completed' } : {}),
-                    }).then(() =>
-                      onNotify?.(
-                        otherAlreadyConfirmed
-                          ? 'Trade completed! Moving cards inside your vault…'
-                          : 'Confirmed! Waiting for your friend to confirm.'
+                    })
+                      .then(() =>
+                        onNotify?.(
+                          otherAlreadyConfirmed
+                            ? 'Trade completed! Moving cards inside your vault…'
+                            : 'Confirmed! Waiting for your friend to confirm.'
+                        )
                       )
-                    )
+                      .catch((err) => setErrorMsg(err?.message || 'Could not confirm trade.'))
                   }
                   onOpenChat={(uid) => {
                     setActiveFriendUid(uid);
@@ -1703,7 +1738,7 @@ export function CommunityView({
                       <span className="text-[var(--ink-muted)]">· Sent {h.gaveCount} · Received {h.receivedCount}</span>
                       <div className="text-[10.5px] font-mono-num text-[var(--ink-muted)]">{new Date(h.appliedAt).toLocaleString()}</div>
                     </div>
-                    {h.snapshot && (
+                    {(h.canUndo || h.snapshot) && (
                       <button
                         type="button"
                         onClick={() => onUndoTrade?.(h.proposalId)}
@@ -1738,10 +1773,14 @@ export function CommunityView({
             </div>
             <button
               type="button"
-              onClick={() => {
-                const url = `${window.location.origin}${window.location.pathname}#friend=${myProfile.friendCode}`;
-                navigator.clipboard?.writeText(url);
-                onNotify?.('Copied friend invite link!');
+              onClick={async () => {
+                const url = `${window.location.origin}${window.location.pathname}#friend=${encodeURIComponent(myProfile.friendCode)}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  onNotify?.('Copied friend invite link!');
+                } catch {
+                  setErrorMsg('Clipboard blocked — copy your Friend ID manually: ' + myProfile.friendCode);
+                }
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
             >
@@ -1809,14 +1848,22 @@ export function CommunityView({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => respondToFriendRequest(req.id, 'declined').then(() => onNotify?.('Request declined'))}
+                        onClick={() =>
+                          respondToFriendRequest(req.id, 'declined', firebaseUser.uid)
+                            .then(() => onNotify?.('Request declined'))
+                            .catch((err) => setErrorMsg(err?.message || 'Could not decline request.'))
+                        }
                         className="px-3 py-1.5 rounded-full border border-[var(--line-strong)] text-[12px] text-[var(--ink-secondary)] cursor-pointer"
                       >
                         Decline
                       </button>
                       <button
                         type="button"
-                        onClick={() => respondToFriendRequest(req.id, 'accepted').then(() => onNotify?.(`You and @${req.fromHandle} are now friends!`))}
+                        onClick={() =>
+                          respondToFriendRequest(req.id, 'accepted', firebaseUser.uid)
+                            .then(() => onNotify?.(`You and @${req.fromHandle} are now friends!`))
+                            .catch((err) => setErrorMsg(err?.message || 'Could not accept request.'))
+                        }
                         className="inline-flex items-center gap-1 px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -1837,7 +1884,15 @@ export function CommunityView({
                 {outgoingRequests.map((req) => (
                   <div key={req.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-[13px]">
                     <span><strong>{req.toName}</strong> <span className="text-[var(--ink-muted)]">@{req.toHandle} · Pending</span></span>
-                    <button type="button" onClick={() => respondToFriendRequest(req.id, 'cancel')} className="text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        respondToFriendRequest(req.id, 'cancel', firebaseUser.uid)
+                          .then(() => onNotify?.('Request cancelled'))
+                          .catch((err) => setErrorMsg(err?.message || 'Could not cancel request.'))
+                      }
+                      className="text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
+                    >
                       Cancel
                     </button>
                   </div>
@@ -1884,7 +1939,12 @@ export function CommunityView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => respondToFriendRequest(f.pairId, 'remove').then(() => onNotify?.(`Removed @${f.handle}`))}
+                        onClick={() => {
+                          if (!window.confirm(`Remove @${f.handle} from your friends list?`)) return;
+                          respondToFriendRequest(f.pairId, 'remove', firebaseUser.uid)
+                            .then(() => onNotify?.(`Removed @${f.handle}`))
+                            .catch((err) => setErrorMsg(err?.message || 'Could not remove friend.'));
+                        }}
                         className="text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--danger)] px-2 cursor-pointer"
                       >
                         Remove

@@ -53,21 +53,40 @@ export function BuyListView({
     setScope(initialScope);
   }, [initialScope]);
 
+  React.useEffect(() => {
+    if (purchaseAtlasDeckId && !atlasDecks.some((d) => d.id === purchaseAtlasDeckId)) {
+      setPurchaseAtlasDeckId(atlasDecks[0]?.id || '');
+    }
+  }, [atlasDecks, purchaseAtlasDeckId]);
+
   const items = useMemo(() => {
     const map = new Map();
+    const wishQtyMap = new Map();
+    for (const w of wishlist) {
+      wishQtyMap.set(w.name.toLowerCase(), (wishQtyMap.get(w.name.toLowerCase()) || 0) + (w.qty || 1));
+    }
+    const ownedLower = {};
+    for (const [k, v] of Object.entries(ownedMap || {})) ownedLower[k.toLowerCase()] = v;
 
     const addItem = (name, qty, source, isCustom = false, priority = 'Needed', note = '') => {
       if (qty <= 0) return;
-      const existing = map.get(name);
+      const key = name.toLowerCase();
+      const existing = map.get(key);
       if (existing) {
-        existing.qty = Math.max(existing.qty, qty);
-        if (isCustom) existing.isCustom = true;
+        existing.qty = isCustom && existing.sources.every((s) => s !== 'Wishlist')
+          ? Math.max(existing.qty, qty)
+          : existing.qty + qty;
+        if (isCustom) {
+          existing.isCustom = true;
+          existing.wishQty = wishQtyMap.get(key) || qty;
+        }
         if (!existing.sources.includes(source)) existing.sources.push(source);
       } else {
         const card = getCard(name);
-        map.set(name, {
+        map.set(key, {
           name,
           qty,
+          wishQty: isCustom ? wishQtyMap.get(key) || qty : 0,
           card,
           sources: [source],
           isCustom,
@@ -80,11 +99,15 @@ export function BuyListView({
 
     if (scope !== 'custom') {
       const targetDecks = scope === 'all' ? decks : decks.filter((d) => d.id === scope);
+      const remainingOwned = { ...ownedLower };
       for (const deck of targetDecks) {
         for (const c of deck.cards) {
           if (c.board === 'sideboard' || c.proxy) continue;
-          const owned = ownedMap[c.name] || 0;
-          const missing = c.qty - owned;
+          const k = c.name.toLowerCase();
+          const avail = remainingOwned[k] || 0;
+          const used = Math.min(c.qty, avail);
+          remainingOwned[k] = avail - used;
+          const missing = c.qty - used;
           if (missing > 0) {
             addItem(c.name, missing, deck.name, false, 'Deck Missing');
           }
@@ -124,7 +147,7 @@ export function BuyListView({
     }
 
     const shipping = {
-      best: best > 0 ? 4.99 : 0,
+      best: 0, // combined cross-vendor shipping varies by seller carts
       tcg: tcg >= 50 || tcg === 0 ? 0 : 2.99,
       ck: ck >= 75 || ck === 0 ? 0 : 5.99,
       cm: cm > 0 ? 6.50 : 0,
@@ -160,7 +183,9 @@ export function BuyListView({
   };
 
   const handleCopyMassEntry = async () => {
-    const text = selectedItems.map((i) => `${i.qty} ${i.name}`).join('\n');
+    const text = selectedItems
+      .map((i) => `${i.qty} ${i.name}${i.card?.set && i.card?.collectorNumber ? ` (${i.card.set}) ${i.card.collectorNumber}` : ''}`)
+      .join('\n');
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -172,10 +197,12 @@ export function BuyListView({
   };
 
   const handleExportCSV = () => {
-    const header = ['Name', 'Qty', 'Sources', 'TCGplayer Est', 'Card Kingdom Est', 'Cardmarket Est'];
+    const header = ['Name', 'Set', 'Collector Number', 'Qty', 'Sources', 'TCGplayer Est', 'Card Kingdom Est', 'Cardmarket Est'];
     const rows = selectedItems.map((i) =>
       [
         csvEscapeCell(i.name),
+        csvEscapeCell(i.card?.set || ''),
+        csvEscapeCell(i.card?.collectorNumber || ''),
         i.qty,
         csvEscapeCell(i.sources.join('; ')),
         i.prices.tcg.toFixed(2),
@@ -419,12 +446,14 @@ export function BuyListView({
                             <div className="inline-flex items-center gap-1">
                               <div className="inline-flex items-center rounded border border-[var(--line)]">
                                 <button
-                                  onClick={() =>
-                                    item.qty <= 1
+                                  onClick={() => {
+                                    const wq = item.wishQty || item.qty;
+                                    return wq <= 1
                                       ? onRemoveWishlist(item.name)
-                                      : onUpdateWishlistQty(item.name, item.qty - 1)
-                                  }
+                                      : onUpdateWishlistQty(item.name, wq - 1);
+                                  }}
                                   className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
+                                  aria-label={`Decrease wishlist qty for ${item.name}`}
                                 >
                                   <Minus className="w-2.5 h-2.5" />
                                 </button>
@@ -432,8 +461,9 @@ export function BuyListView({
                                   {item.qty}
                                 </span>
                                 <button
-                                  onClick={() => onUpdateWishlistQty(item.name, item.qty + 1)}
+                                  onClick={() => onUpdateWishlistQty(item.name, (item.wishQty || item.qty) + 1)}
                                   className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
+                                  aria-label={`Increase wishlist qty for ${item.name}`}
                                 >
                                   <Plus className="w-2.5 h-2.5" />
                                 </button>

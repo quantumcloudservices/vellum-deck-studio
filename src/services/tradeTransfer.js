@@ -157,7 +157,7 @@ export function applyTradeTransferToVault({
   const nextAtlasDecks = atlasDecks.map((d) => ({
     ...d,
     coreCards: (d.coreCards || []).map((c) => ({ ...c })),
-    poolCardIds: [...(d.poolCardIds || [])],
+    poolCards: (d.poolCards || []).map((c) => (typeof c === 'string' ? c : { ...c })),
   }));
   const warnings = [];
 
@@ -302,7 +302,11 @@ export function applyTradeTransferToVault({
         nextAtlasPool.push({
           id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name,
-          category: 'Flex',
+          qty: 1,
+          foil,
+          finish: foil ? 'foil' : 'nonfoil',
+          ...(set ? { set, collectorNumber } : {}),
+          category: 'flex',
           slotCode: `A-${String(nextNum).padStart(2, '0')}`,
           notes: 'Added via trade',
         });

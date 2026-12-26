@@ -1,5 +1,7 @@
-const CACHE_NAME = 'vellum-shell-v5';
+const CACHE_NAME = 'vellum-shell-v6';
+const ART_CACHE_NAME = 'sigil-card-art-v1';
 const ART_CACHE_LIMIT = 350;
+const SHELL_CACHE_LIMIT = 80;
 const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -12,7 +14,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== ART_CACHE_NAME)
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -51,18 +57,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app shell with offline fallback
+  // Network-first for app shell with navigation-only HTML fallback (never serves HTML for JS/CSS chunks!)
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok) {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+            caches.open(CACHE_NAME).then(async (cache) => {
+              await cache.put(req, clone);
+              const keys = await cache.keys();
+              if (keys.length > SHELL_CACHE_LIMIT) {
+                await Promise.all(keys.slice(0, keys.length - SHELL_CACHE_LIMIT).map((k) => cache.delete(k)));
+              }
+            });
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
+        .catch(() =>
+          caches.match(req).then((hit) => {
+            if (hit) return hit;
+            if (req.mode === 'navigate') return caches.match('./index.html');
+            return Response.error();
+          })
+        )
     );
   }
 });

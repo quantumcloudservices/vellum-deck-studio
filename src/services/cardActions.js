@@ -90,7 +90,7 @@ export function isDoubleFacedCard(card) {
  */
 export function parseEquipCost(oracleText = '') {
   const m = oracleText.match(/equip(?:\s+legendary creature|\s+creature)?\s+((?:\{[^}]+\})+)/i);
-  return m ? m[1] : '{0}';
+  return m ? m[1] : null;
 }
 
 /**
@@ -102,11 +102,13 @@ export function parseAttachmentBuff(oracleText = '') {
   const powerMod = m ? parseInt(m[1], 10) : 0;
   const toughnessMod = m ? parseInt(m[2], 10) : 0;
   const grantedKeywords = [];
-  const hasMatch = txt.match(/(?:equipped|enchanted) creature (?:has|gains) ([^.]+)/);
-  if (hasMatch) {
-    const clause = hasMatch[1];
+  const hasMatches = txt.matchAll(/(?:equipped|enchanted) creature (?:has|gains) ([^.]+)/g);
+  for (const hm of hasMatches) {
+    const clause = hm[1];
     for (const kw of KEYWORD_LIST) {
-      if (new RegExp(`\\b${kw}\\b`).test(clause)) grantedKeywords.push(kw);
+      if (new RegExp(`\\b${kw}\\b`).test(clause) && !grantedKeywords.includes(kw)) {
+        grantedKeywords.push(kw);
+      }
     }
   }
   return { powerMod, toughnessMod, grantedKeywords };
@@ -324,6 +326,20 @@ export function parseTokenCreation(oracleText = '') {
           'and',
           'with',
           'flying',
+          'deathtouch',
+          'lifelink',
+          'trample',
+          'haste',
+          'vigilance',
+          'menace',
+          'reach',
+          'hexproof',
+          'indestructible',
+          'first',
+          'double',
+          'strike',
+          'tapped',
+          'attacking',
           'artifact',
           'creature',
           'legendary',
@@ -373,7 +389,7 @@ export function getCardMechanics(card, item = {}) {
 
   // 1. EQUIPMENT (Attach / Equip / Unequip)
   if (isEquipmentCard(card)) {
-    const equipCost = parseEquipCost(card?.oracleText || '');
+    const equipCost = parseEquipCost(card?.oracleText || '') || 'cost';
     const buff = parseAttachmentBuff(card?.oracleText || '');
     const buffTag =
       buff.powerMod || buff.toughnessMod
@@ -383,7 +399,7 @@ export function getCardMechanics(card, item = {}) {
       id: 'attach_equip',
       kind: 'attach',
       attachKind: 'equipment',
-      equipCost,
+      equipCost: parseEquipCost(card?.oracleText || '') || '{0}',
       label: item.attachedTo ? `Re-Equip ${equipCost}${buffTag}` : `Equip ${equipCost} → Attach`,
       primary: true,
     });
@@ -683,7 +699,7 @@ export function getCardMechanics(card, item = {}) {
       actions.push({
         id: 'counter_minus',
         kind: 'counter',
-        label: '-1/+1 Counter',
+        label: 'Remove +1/+1 Counter',
         delta: -1,
         counterType: '+1/+1',
       });
@@ -738,10 +754,12 @@ export function checkSpellPlayEffect(card, { oppBattlefield = [], playerBattlefi
     return { hasEffect: true, reason: null };
   }
 
-  const allTargets = (mode === 'solo' ? playerBattlefield : oppBattlefield).map((item) => ({
-    item,
-    card: getCard ? getCard(item.name) : { typeLine: '' },
-  }));
+  const allTargets = (mode === 'solo' ? playerBattlefield : oppBattlefield)
+    .filter((item) => !item.phasedOut)
+    .map((item) => ({
+      item,
+      card: getCard ? getCard(item.name) : { typeLine: '' },
+    }));
 
   const isCreature = (c) => (c?.typeLine || '').toLowerCase().includes('creature') || c?.superType === 'Creature';
   const isLand = (c) => (c?.typeLine || '').toLowerCase().includes('land') || c?.superType === 'Land';
@@ -810,6 +828,7 @@ export function getExtraDrawModifiers(battlefield = [], getCard) {
   const sources = [];
 
   for (const item of battlefield) {
+    if (item.phasedOut) continue;
     const card = getCard ? getCard(item.name) : null;
     if (!card?.oracleText) continue;
     const txt = card.oracleText.toLowerCase();
@@ -1067,7 +1086,7 @@ export function parseTargetEffect(card) {
   else if (/target nonland permanent/.test(txt)) targetFilter = 'nonland';
   else if (/target permanent/.test(txt)) targetFilter = 'any_permanent';
   else if (/target (?:non[a-z]+ )?creature/.test(txt)) targetFilter = 'creature';
-  else if (/any target/.test(txt)) targetFilter = 'creature';
+  else if (/any target/.test(txt)) targetFilter = 'any_target';
   else return null;
 
   // Detect bonus replacement effects on removal (Swords to Plowshares, Path to Exile, Beast Within, Generous Gift, Pongify, Rapid Hybridization)
@@ -1149,6 +1168,7 @@ export function matchesTargetFilter(card, filter = 'creature') {
   const isEnchantment = t.includes('enchantment');
 
   if (filter === 'any_permanent') return true;
+  if (filter === 'any_target') return isCreature || t.includes('planeswalker');
   if (filter === 'planeswalker') return t.includes('planeswalker');
   if (filter === 'artifact') return t.includes('artifact');
   if (filter === 'nonland') return !isLand;
@@ -1744,14 +1764,19 @@ export function parsePermanentEtbTriggers(card) {
   // Shockland check (e.g., Watery Grave: "As this land enters, you may pay 2 life. If you don't, it enters tapped.")
   if (/as this land enters, you may pay 2 life/.test(lower)) {
     triggers.push({ kind: 'shock_land', label: 'May pay 2 life to enter untapped' });
-  } else if (/(?:this land|this permanent|this artifact|this creature) enters tapped\b|enters the battlefield tapped\b/.test(lower)) {
+  } else if (
+    /(?:this land|this permanent|this artifact|this creature) enters tapped(?:\.|,|\s*$)|enters the battlefield tapped(?:\.|,|\s*$)/.test(lower)
+  ) {
     triggers.push({ kind: 'enters_tapped', label: 'Enters tapped' });
   }
 
-  const isEtbClause = (p) =>
-    /\b(?:when|whenever)\b[^.]*\benters(?:\s+the\s+battlefield)?(?:\s+or\s+(?:attacks|dies|leaves))?[, ]/.test(
-      p.replace(/\([^)]*\)/g, ' ')
-    );
+  const isEtbClause = (p) => {
+    const clean = p.replace(/\([^)]*\)/g, ' ');
+    if (/\bwhenever (?:another|a|an) (?:creature|permanent|artifact|enchantment|land|token)\b/.test(clean)) {
+      return false;
+    }
+    return /\b(?:when|whenever)\b[^.]*\benters(?:\s+the\s+battlefield)?(?:\s+or\s+(?:attacks|dies|leaves))?[, ]/.test(clean);
+  };
 
   for (const para of paragraphs) {
     const clean = para.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1861,8 +1886,16 @@ export function parsePermanentEtbTriggers(card) {
       let filter = { kind: 'any', label: 'Any Card', destination: dest, tapped };
       if (/basic land card/.test(clean)) {
         filter = { kind: 'land', basicOnly: true, label: 'Basic Land', destination: dest, tapped };
-      } else if (/forest card/.test(clean)) {
-        filter = { kind: 'land', subtypes: ['forest'], label: 'Forest', destination: dest, tapped };
+      } else if (/\b(plains|island|swamp|mountain|forest) card\b/.test(clean)) {
+        const subM = clean.match(/\b(plains|island|swamp|mountain|forest) card\b/);
+        const st = subM ? subM[1] : 'forest';
+        filter = {
+          kind: 'land',
+          subtypes: [st],
+          label: st[0].toUpperCase() + st.slice(1),
+          destination: dest,
+          tapped,
+        };
       } else if (/instant or sorcery/.test(clean)) {
         const mvM = clean.match(/mana value (\d+) or less/);
         const maxCmc = mvM ? parseInt(mvM[1], 10) : undefined;

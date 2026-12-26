@@ -38,8 +38,6 @@ const GAME_CHANGERS = new Set([
   'smothering tithe',
   'the one ring',
   'mana vault',
-  'mana crypt',
-  'jeweled lotus',
   'demonic tutor',
   'vampiric tutor',
   'imperial seal',
@@ -53,7 +51,6 @@ const GAME_CHANGERS = new Set([
   'bolas\'s citadel',
   'jeska\'s will',
   'ad nauseam',
-  'dockside extortionist',
   'drannith magistrate',
   'tergrid, god of fright',
   'thassa\'s oracle',
@@ -256,8 +253,11 @@ export function detectDeckArchetype(deck, getCard, overrideId = 'auto') {
   let detectedTribe = null;
   let tribeScore = 0;
   for (const tr of KNOWN_TRIBES) {
-    const cmdrHas = cmdrCard && new RegExp(`\\b${tr}\\b`).test(cmdrText);
-    const deckCnt = mainCards.filter((c) => new RegExp(`\\b${tr}\\b`).test((c.card?.typeLine || '').toLowerCase())).length;
+    const rx = new RegExp(`\\b${tr}\\b`);
+    const cmdrHas = cmdrCard && rx.test(cmdrText);
+    const deckCnt = mainCards
+      .filter((c) => rx.test((c.card?.typeLine || '').toLowerCase()))
+      .reduce((s, c) => s + (c.qty || 1), 0);
     const sc = (cmdrHas ? 4 : 0) + deckCnt;
     if (deckCnt >= 5 || (cmdrHas && deckCnt >= 3)) {
       if (sc > tribeScore) {
@@ -268,7 +268,7 @@ export function detectDeckArchetype(deck, getCard, overrideId = 'auto') {
   }
   if (detectedTribe) {
     const nice = detectedTribe[0].toUpperCase() + detectedTribe.slice(1);
-    signals.push({ id: 'tribal', label: `${nice} Tribal`, tribe: detectedTribe, score: 3 + tribeScore * 0.4, fromCommander: cmdrText.includes(detectedTribe), count: tribeScore });
+    signals.push({ id: 'tribal', label: `${nice} Tribal`, tribe: detectedTribe, score: 3 + tribeScore * 0.4, fromCommander: new RegExp(`\\b${detectedTribe}\\b`).test(cmdrText), count: tribeScore });
   }
 
   signals.sort((a, b) => b.score - a.score);
@@ -370,7 +370,7 @@ export function analyzeDeckWithCoach({
       tone: lb.id === 'lands' || lb.gap >= 4 ? 'warn' : 'tip',
       bucket: lb.id,
       title: `Short ${lb.gap}+ ${lb.label}`,
-      text: `You have ${lb.actual} (aim for ${lb.min}–${lb.max} in B${bracket}). ${lb.tip}`,
+      text: `You have ${lb.actual} (aim for ${lb.min}–${lb.max}${format === 'Commander' ? ` in B${bracket}` : ''}). ${lb.tip}`,
     });
   }
 
@@ -396,7 +396,7 @@ export function analyzeDeckWithCoach({
     insights.push({
       tone: 'warn',
       bucket: 'ramp',
-      title: `Avg MV ${avgMv} runs high for B${bracket} (target ≤ ${baseline.maxAvgMv})`,
+      title: `Avg MV ${avgMv} runs high${format === 'Commander' ? ` for B${bracket}` : ''} (target ≤ ${baseline.maxAvgMv})`,
       text: 'Swap 3–4 top-end cards (MV 5+) for 1–2 mana ramp, draw, or removal so you act earlier every game.',
     });
   }

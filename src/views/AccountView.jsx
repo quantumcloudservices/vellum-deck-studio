@@ -354,7 +354,10 @@ export function AccountView({
               <button
                 type="button"
                 disabled={firebaseBusy}
-                onClick={() => onStartFreshVault?.()}
+                onClick={() => {
+                  if (!window.confirm('Clear your active vault (collection, decks, wishlist, Atlas pool, and print picks) and start fresh? Export a backup first if you want to keep it.')) return;
+                  onStartFreshVault?.();
+                }}
                 className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--line)] text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
               >
                 Start Fresh Empty Vault

@@ -133,6 +133,7 @@ export function buildPlaytestCoach({
     : [];
   const playableInstants = playableNonlands.filter(
     (h) =>
+      (h.card.typeLine || '').toLowerCase().includes('instant') ||
       h.card.superType === 'Instant' ||
       (h.card.oracleText || '').toLowerCase().includes('flash')
   );
@@ -149,10 +150,10 @@ export function buildPlaytestCoach({
   const cmdrAffordable = Boolean(cmdrInZone && cmdrCheck?.playable);
 
   const botCreatures = (bot?.battlefield || [])
-    .filter((c) => isCreatureCard(getCard(c.name)))
-    .map((c) => ({ ...c, card: getCard(c.name), stats: getCreatureStats(getCard(c.name)) }))
+    .filter((c) => !c.phasedOut && isCreatureCard(getCard(c.name)))
+    .map((c) => ({ ...c, card: getCard(c.name), stats: getCreatureStats(getCard(c.name), c.tokenStats) }))
     .sort((a, b) => b.stats.power - a.stats.power);
-  const botBlockers = botCreatures.filter((c) => !c.tapped);
+  const botBlockers = botCreatures.filter((c) => !c.tapped && !c.cantBlock);
   const botFlyers = botCreatures.filter((c) => c.stats.keywords?.includes('flying'));
   const botDeathtouch = botCreatures.filter((c) => c.stats.keywords?.includes('deathtouch'));
   const botDorks = botCreatures.filter((c) => Boolean(getPermanentManaSource(c.card)));

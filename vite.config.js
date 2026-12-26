@@ -15,6 +15,14 @@ const isSafePlayerId = (id) => typeof id === 'string' && SAFE_KEY_RX.test(id) &&
 const isAllowedDevOrigin = (origin) =>
   !origin || /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin);
 const OPENAI_VOICES = new Set(['onyx', 'echo', 'ash', 'alloy', 'verse', 'ballad', 'sage', 'fable', 'coral', 'nova', 'shimmer']);
+const isLoopbackAddr = (addr = '') =>
+  addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+const tokensMatch = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const ba = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+};
 
 function sigilScanDebugPlugin() {
   return {
@@ -76,7 +84,17 @@ function sigilScanDebugPlugin() {
               titleRect: payload.titleRect,
               footerRect: payload.footerRect,
             };
-            fs.appendFileSync(path.join(dir, 'latest.jsonl'), JSON.stringify(logEntry) + '\n');
+            const logPath = path.join(dir, 'latest.jsonl');
+            try {
+              const st = fs.existsSync(logPath) ? fs.statSync(logPath) : null;
+              if (st && st.size > 2_000_000) {
+                const tail = fs.readFileSync(logPath, 'utf8').split('\n').slice(-200).join('\n') + '\n';
+                fs.writeFileSync(logPath, tail);
+              }
+            } catch {
+              // ignore rotation errors
+            }
+            fs.appendFileSync(logPath, JSON.stringify(logEntry) + '\n');
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ ok: true }));
           } catch (err) {
@@ -193,11 +211,12 @@ function sigilPvpRelayPlugin() {
 
               const clientToken = typeof payload.playerToken === 'string' ? payload.playerToken.slice(0, 80) : '';
               const verifyOrBindToken = (pid) => {
+                if (!clientToken) return false;
                 if (!room.tokens[pid]) {
-                  if (clientToken) room.tokens[pid] = clientToken;
+                  room.tokens[pid] = clientToken;
                   return true;
                 }
-                return Boolean(clientToken && room.tokens[pid] === clientToken);
+                return tokensMatch(room.tokens[pid], clientToken);
               };
 
               const maxAllowed = room.rules?.maxPlayers || 4;
@@ -205,26 +224,36 @@ function sigilPvpRelayPlugin() {
                 const pid = payload.snapshot.playerId;
                 if (!verifyOrBindToken(pid)) {
                   res.statusCode = 403;
-                  res.end(JSON.stringify({ ok: false, error: 'Invalid player token' }));
+                  res.end(JSON.stringify({ ok: false, error: 'Invalid or missing player token' }));
                   return;
                 }
                 if (room.players[pid] || Object.keys(room.players).length < maxAllowed) {
-                  room.players[pid] = { ...payload.snapshot, updatedAt: Date.now() };
+                  const { playerToken: _pt, ...safeSnap } = payload.snapshot;
+                  void _pt;
+                  room.players[pid] = { ...safeSnap, updatedAt: Date.now() };
                 }
               } else if (payload.playerId && isSafePlayerId(payload.playerId) && !payload.action && !payload.rules) {
                 const pid = payload.playerId;
                 if (!verifyOrBindToken(pid)) {
                   res.statusCode = 403;
-                  res.end(JSON.stringify({ ok: false, error: 'Invalid player token' }));
+                  res.end(JSON.stringify({ ok: false, error: 'Invalid or missing player token' }));
                   return;
                 }
                 if (room.players[pid] || Object.keys(room.players).length < maxAllowed) {
-                  room.players[pid] = { ...payload, updatedAt: Date.now() };
+                  const { playerToken: _pt, ...safeSnap } = payload;
+                  void _pt;
+                  room.players[pid] = { ...safeSnap, updatedAt: Date.now() };
                 }
               }
 
               // Store session rules set by the host (excludes deck bracket)
               if (payload.rules && typeof payload.rules === 'object') {
+                const hostId = room.game?.hostId;
+                if (hostId && (!clientToken || !tokensMatch(room.tokens[hostId], clientToken))) {
+                  res.statusCode = 403;
+                  res.end(JSON.stringify({ ok: false, error: 'Only host can change rules' }));
+                  return;
+                }
                 const { bracket: _omit, ...cleanRules } = payload.rules;
                 void _omit;
                 const mp = [2, 3, 4].includes(Number(cleanRules.maxPlayers)) ? Number(cleanRules.maxPlayers) : 2;
@@ -258,8 +287,13 @@ function sigilPvpRelayPlugin() {
               }
 
               // Authoritative round-robin turn / phase actions (supports 2, 3, and 4 players!)
-              if (payload.action && room.game) {
+              if (payload.action && room.game && isSafePlayerId(payload.playerId)) {
                 const actorId = payload.playerId;
+                if (!verifyOrBindToken(actorId)) {
+                  res.statusCode = 403;
+                  res.end(JSON.stringify({ ok: false, error: 'Invalid or missing player token' }));
+                  return;
+                }
                 const g = room.game;
                 const order = (g.playerOrder || []).filter((id) => room.players[id]);
                 for (const id of pids) {
@@ -295,14 +329,19 @@ function sigilPvpRelayPlugin() {
                   g.seq += 1;
                   g.lastEvent = `${room.players[actorId]?.playerName || 'Player'} attacks ${room.players[chosenDef]?.playerName || 'Opponent'}!`;
                   g.updatedAt = Date.now();
-                } else if (payload.action === 'resolve_combat' && g.defenderId === actorId && g.phase === 'combat_block') {
+                } else if (payload.action === 'resolve_combat' && (g.defenderId === actorId || !room.players[g.defenderId]) && g.phase === 'combat_block') {
                   g.phase = 'main';
                   g.attackers = [];
                   g.defenderId = null;
                   g.seq += 1;
                   g.lastEvent = payload.summary || 'Combat resolved';
                   g.updatedAt = Date.now();
-                } else if (payload.action === 'reset_game') {
+                } else if (payload.action === 'reset_game' && order.includes(actorId)) {
+                  if (g.hostId && room.players[g.hostId] && g.hostId !== actorId) {
+                    res.statusCode = 403;
+                    res.end(JSON.stringify({ ok: false, error: 'Only host can reset match' }));
+                    return;
+                  }
                   g.turn = 1;
                   g.activePlayerId = g.hostId && room.players[g.hostId] ? g.hostId : order[0];
                   g.phase = 'main';
@@ -314,7 +353,9 @@ function sigilPvpRelayPlugin() {
                 }
               }
 
-              fs.writeFileSync(roomFile, JSON.stringify(room));
+              const tmpFile = `${roomFile}.${process.pid}.${Date.now()}.tmp`;
+              fs.writeFileSync(tmpFile, JSON.stringify(room));
+              fs.renameSync(tmpFile, roomFile);
               res.end(
                 JSON.stringify({
                   ok: true,
@@ -471,7 +512,8 @@ function sigilCasterTtsPlugin() {
 
         // 1. OpenAI gpt-4o-mini-tts (True natural-language sentiment instructions!)
         if (engine === 'openai') {
-          const keyToUse = apiKey || process.env.OPENAI_API_KEY || '';
+          const allowHostKey = isLoopbackAddr(req.socket.remoteAddress);
+          const keyToUse = apiKey || (allowHostKey ? process.env.OPENAI_API_KEY || '' : '');
           if (!keyToUse) {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json');
@@ -512,7 +554,8 @@ function sigilCasterTtsPlugin() {
 
         // 2. ElevenLabs (Studio human emotional acting!)
         if (engine === 'elevenlabs') {
-          const keyToUse = apiKey || process.env.ELEVENLABS_API_KEY || '';
+          const allowHostKey = isLoopbackAddr(req.socket.remoteAddress);
+          const keyToUse = apiKey || (allowHostKey ? process.env.ELEVENLABS_API_KEY || '' : '');
           if (!keyToUse) {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json');

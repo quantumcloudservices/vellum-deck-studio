@@ -268,14 +268,15 @@ export async function pushVaultToFirestore(uid, payload) {
   const { customCatalog: _omitCatalog, ...compact } = payload || {};
   void _omitCatalog;
   const updatedAt = new Date().toISOString();
-  await setDoc(
-    ref,
-    {
-      ...compact,
-      updatedAt,
-    },
-    { merge: true }
-  );
+  const body = {
+    ...compact,
+    updatedAt,
+  };
+  const byteSize = new TextEncoder().encode(JSON.stringify(body)).length;
+  if (byteSize > 900_000) {
+    throw new Error('Your cloud vault is approaching Firestore’s 1 MB free-tier document limit. Export a JSON backup or trim old entries.');
+  }
+  await setDoc(ref, body, { merge: true });
   return updatedAt;
 }
 
@@ -291,19 +292,77 @@ export async function deleteCloudAccountAndVault() {
   const { auth, db } = await getFirebaseClients();
   const user = auth.currentUser;
   if (!user) throw new Error('No cloud user signed in.');
-  const [{ doc, deleteDoc }, { deleteUser }] = await Promise.all([
+  const [{ doc, getDoc, setDoc, deleteDoc }, { deleteUser }] = await Promise.all([
     import('firebase/firestore'),
     import('firebase/auth'),
   ]);
-  // Delete Firestore vault document first while still authenticated
+  // Snapshot vault & social docs first so auth/requires-recent-login never causes permanent data loss!
+  const vaultRef = doc(db, 'users', user.uid, 'vaults', 'default');
+  const profileRef = doc(db, 'publicProfiles', user.uid);
+  const binderRef = doc(db, 'tradeBinders', user.uid);
+  let vaultBackup = null;
+  let profileBackup = null;
+  let binderBackup = null;
+  let handleRef = null;
+  let handleBackup = null;
+  let codeRef = null;
+  let codeBackup = null;
+  let emailRef = null;
+  let emailBackup = null;
   try {
-    await deleteDoc(doc(db, 'users', user.uid, 'vaults', 'default'));
+    const [vs, ps, bs] = await Promise.all([
+      getDoc(vaultRef).catch(() => null),
+      getDoc(profileRef).catch(() => null),
+      getDoc(binderRef).catch(() => null),
+    ]);
+    if (vs?.exists()) vaultBackup = vs.data();
+    if (ps?.exists()) {
+      profileBackup = ps.data();
+      if (profileBackup?.handle) {
+        handleRef = doc(db, 'handles', profileBackup.handle);
+        const hs = await getDoc(handleRef).catch(() => null);
+        if (hs?.exists()) handleBackup = hs.data();
+      }
+      if (profileBackup?.friendCode) {
+        codeRef = doc(db, 'friendCodes', profileBackup.friendCode);
+        const cs = await getDoc(codeRef).catch(() => null);
+        if (cs?.exists()) codeBackup = cs.data();
+      }
+    }
+    if (bs?.exists()) binderBackup = bs.data();
+    if (user.email) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(user.email).trim().toLowerCase()));
+      const hash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      emailRef = doc(db, 'emailLookups', hash);
+      const es = await getDoc(emailRef).catch(() => null);
+      if (es?.exists()) emailBackup = es.data();
+    }
   } catch {
-    // non-fatal if vault doc does not exist yet
+    // non-fatal snapshot read
   }
+
+  // Delete Firestore docs while still authenticated
+  await Promise.all([
+    vaultBackup ? deleteDoc(vaultRef).catch(() => {}) : Promise.resolve(),
+    profileBackup ? deleteDoc(profileRef).catch(() => {}) : Promise.resolve(),
+    binderBackup ? deleteDoc(binderRef).catch(() => {}) : Promise.resolve(),
+    handleBackup && handleRef ? deleteDoc(handleRef).catch(() => {}) : Promise.resolve(),
+    codeBackup && codeRef ? deleteDoc(codeRef).catch(() => {}) : Promise.resolve(),
+    emailBackup && emailRef ? deleteDoc(emailRef).catch(() => {}) : Promise.resolve(),
+  ]);
+
   try {
     await deleteUser(user);
   } catch (err) {
+    // Roll back deleted Firestore docs so the user never loses data on requires-recent-login!
+    await Promise.all([
+      vaultBackup ? setDoc(vaultRef, vaultBackup).catch(() => {}) : Promise.resolve(),
+      profileBackup ? setDoc(profileRef, profileBackup).catch(() => {}) : Promise.resolve(),
+      binderBackup ? setDoc(binderRef, binderBackup).catch(() => {}) : Promise.resolve(),
+      handleBackup && handleRef ? setDoc(handleRef, handleBackup).catch(() => {}) : Promise.resolve(),
+      codeBackup && codeRef ? setDoc(codeRef, codeBackup).catch(() => {}) : Promise.resolve(),
+      emailBackup && emailRef ? setDoc(emailRef, emailBackup).catch(() => {}) : Promise.resolve(),
+    ]);
     if (err?.code === 'auth/requires-recent-login') {
       throw new Error('For security, please sign out and sign back in before deleting your account.');
     }

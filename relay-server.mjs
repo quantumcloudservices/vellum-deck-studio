@@ -1,7 +1,7 @@
 // Standalone zero-dependency PvP room relay server for playing Sigil across the internet.
 // Deploy anywhere Node 18+ runs (Render, Railway, Fly.io, VPS, etc.) in seconds:
 //   node relay-server.mjs
-// Environment: PORT (defaults to 8787), CORS_ORIGIN (defaults to '*').
+// Environment: PORT (defaults to 8787), CORS_ORIGIN (comma-separated origins, or '*' for open dev).
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -33,6 +33,7 @@ const TTS_VOICES = new Set([
   'en-US-BrianMultilingualNeural',
   'en-US-GuyNeural',
   'en-US-ChristopherNeural',
+  'en-US-RogerNeural',
   'en-US-EricNeural',
   'en-US-AriaNeural',
   'en-US-AvaMultilingualNeural',
@@ -44,8 +45,53 @@ const ttsCacheOrder = []; // LRU cache keys
 const ttsInflight = new Map();
 let activeTtsJobs = 0;
 
+function tokensMatch(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sanitizeSnapshot(raw, pid) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  const strFields = [
+    ['playerName', 48],
+    ['deckName', 80],
+    ['format', 24],
+    ['lastAction', 240],
+    ['commander', 120],
+  ];
+  for (const [k, max] of strFields) {
+    if (typeof raw[k] === 'string') out[k] = raw[k].slice(0, max);
+  }
+  const numFields = ['life', 'turn', 'handCount', 'libraryCount', 'graveyardCount', 'exileCount', 'poison', 'commanderTax', 'cmdrDamageTaken'];
+  for (const k of numFields) {
+    if (Number.isFinite(Number(raw[k]))) out[k] = Number(raw[k]);
+  }
+  if (Array.isArray(raw.deckColors)) out.deckColors = raw.deckColors.slice(0, 5).map((c) => String(c).slice(0, 4));
+  if (typeof raw.actionSeq === 'number') out.actionSeq = raw.actionSeq;
+  if (typeof raw.isReady === 'boolean') out.isReady = raw.isReady;
+  const capArr = (arr, limit = 60) => (Array.isArray(arr) ? arr.slice(0, limit) : []);
+  if (raw.battlefield) out.battlefield = capArr(raw.battlefield, 80);
+  if (raw.graveyard) out.graveyard = capArr(raw.graveyard, 80);
+  if (raw.exile) out.exile = capArr(raw.exile, 80);
+  if (raw.commandZone) out.commandZone = capArr(raw.commandZone, 10);
+  out.playerId = pid;
+  out.updatedAt = Date.now();
+  return out;
+}
+
 function allowTtsIp(ip) {
   const now = Date.now();
+  if (ttsRateHits.size > 500) {
+    for (const [k, arr] of ttsRateHits.entries()) {
+      const fresh = arr.filter((t) => now - t < 60_000);
+      if (fresh.length === 0) ttsRateHits.delete(k);
+      else ttsRateHits.set(k, fresh);
+    }
+  }
   const hits = (ttsRateHits.get(ip) || []).filter((t) => now - t < 60_000);
   if (hits.length >= TTS_RATE_PER_MIN) return false;
   hits.push(now);
@@ -158,7 +204,7 @@ const server = http.createServer((req, res) => {
 
   // Optional rate-limited free Neural Voice Caster TTS endpoint (edge-tts)
   if (url.pathname === '/__caster/tts' && req.method === 'POST') {
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'anon').split(',')[0].trim();
+    const ip = String(req.socket.remoteAddress || 'anon').trim();
     if (!allowTtsIp(ip)) {
       sendJson(req, res, 429, { ok: false, error: 'TTS rate limit reached (20 req/min)' });
       return;
@@ -171,15 +217,14 @@ const server = http.createServer((req, res) => {
       if (byteLen > 8192) {
         tooLarge = true;
         chunks.length = 0;
+        sendJson(req, res, 413, { ok: false, error: 'TTS payload too large' });
+        req.destroy();
         return;
       }
       chunks.push(c);
     });
     req.on('end', async () => {
-      if (tooLarge) {
-        sendJson(req, res, 413, { ok: false, error: 'TTS payload too large' });
-        return;
-      }
+      if (tooLarge || res.writableEnded) return;
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
         const text = String(body.text || '').trim().slice(0, 280);
@@ -189,24 +234,9 @@ const server = http.createServer((req, res) => {
           sendJson(req, res, 400, { ok: false, error: 'Empty text' });
           return;
         }
-        // Pass-through for user-supplied OpenAI / ElevenLabs keys (user pays their own key, never logged!)
-        if (engine === 'openai' && body.apiKey) {
-          const voice = OPENAI_VOICES.has(body.voice) ? body.voice : 'onyx';
-          const up = await fetch('https://api.openai.com/v1/audio/speech', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${String(body.apiKey).trim()}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice, input: text, response_format: 'mp3' }),
-          });
-          if (!up.ok) {
-            sendJson(req, res, up.status, { ok: false, error: 'OpenAI TTS request failed' });
-            return;
-          }
-          const buf = Buffer.from(await up.arrayBuffer());
-          res.writeHead(200, { 'Content-Type': 'audio/mpeg', ...getCorsHeaders(req) });
-          res.end(buf);
+        // Reject paid BYO engine requests on the shared public relay — clients call providers directly
+        if (engine === 'openai' || engine === 'elevenlabs') {
+          sendJson(req, res, 400, { ok: false, error: 'Paid TTS engines run directly from the browser; relay serves Free Neural only.' });
           return;
         }
         const voice = TTS_VOICES.has(body.voice) ? body.voice : 'en-US-AndrewMultilingualNeural';
@@ -311,15 +341,14 @@ asyncio.run(main())
       if (byteLen > MAX_BODY_BYTES) {
         tooLarge = true;
         chunks.length = 0;
+        sendJson(req, res, 413, { ok: false, error: 'Payload too large' });
+        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (tooLarge) {
-        sendJson(req, res, 413, { ok: false, error: 'Payload too large' });
-        return;
-      }
+      if (tooLarge || res.writableEnded) return;
       try {
         const body = Buffer.concat(chunks).toString('utf8');
         const payload = JSON.parse(body || '{}');
@@ -345,35 +374,43 @@ asyncio.run(main())
         room.updatedAt = Date.now();
         const clientToken = typeof payload.playerToken === 'string' ? payload.playerToken.slice(0, 80) : '';
         const verifyOrBindToken = (pid) => {
+          if (!clientToken) return false;
           if (!room.tokens[pid]) {
-            if (clientToken) room.tokens[pid] = clientToken;
+            room.tokens[pid] = clientToken;
             return true;
           }
-          return !room.tokens[pid] || (clientToken && room.tokens[pid] === clientToken);
+          return tokensMatch(room.tokens[pid], clientToken);
         };
 
         const maxAllowed = room.rules?.maxPlayers || 4;
         if (payload.snapshot?.playerId && isSafePlayerId(payload.snapshot.playerId)) {
           const pid = payload.snapshot.playerId;
           if (!verifyOrBindToken(pid)) {
-            sendJson(req, res, 403, { ok: false, error: 'Invalid player token' });
+            sendJson(req, res, 403, { ok: false, error: 'Invalid or missing player token' });
             return;
           }
           if (room.players[pid] || Object.keys(room.players).length < maxAllowed) {
-            room.players[pid] = { ...payload.snapshot, updatedAt: Date.now() };
+            room.players[pid] = sanitizeSnapshot(payload.snapshot, pid);
           }
         } else if (payload.playerId && isSafePlayerId(payload.playerId) && !payload.action && !payload.rules) {
           const pid = payload.playerId;
           if (!verifyOrBindToken(pid)) {
-            sendJson(req, res, 403, { ok: false, error: 'Invalid player token' });
+            sendJson(req, res, 403, { ok: false, error: 'Invalid or missing player token' });
             return;
           }
           if (room.players[pid] || Object.keys(room.players).length < maxAllowed) {
-            room.players[pid] = { ...payload, updatedAt: Date.now() };
+            const { playerToken: _dropTok, ...safeFields } = payload;
+            void _dropTok;
+            room.players[pid] = sanitizeSnapshot(safeFields, pid);
           }
         }
 
         if (payload.rules && typeof payload.rules === 'object') {
+          const hostId = room.game?.hostId;
+          if (hostId && (!clientToken || !tokensMatch(room.tokens[hostId], clientToken))) {
+            sendJson(req, res, 403, { ok: false, error: 'Only the room host can update rules' });
+            return;
+          }
           const { bracket: _omit, ...cleanRules } = payload.rules;
           void _omit;
           const mp = [2, 3, 4].includes(Number(cleanRules.maxPlayers)) ? Number(cleanRules.maxPlayers) : 2;
@@ -446,7 +483,7 @@ asyncio.run(main())
             g.seq += 1;
             g.lastEvent = `${room.players[actorId]?.playerName || 'Player'} attacks ${room.players[chosenDef]?.playerName || 'Opponent'}!`;
             g.updatedAt = Date.now();
-          } else if (payload.action === 'resolve_combat' && g.defenderId === actorId && g.phase === 'combat_block') {
+          } else if (payload.action === 'resolve_combat' && (g.defenderId === actorId || !room.players[g.defenderId]) && g.phase === 'combat_block') {
             g.phase = 'main';
             g.attackers = [];
             g.defenderId = null;
@@ -454,6 +491,10 @@ asyncio.run(main())
             g.lastEvent = typeof payload.summary === 'string' ? payload.summary.slice(0, 240) : 'Combat resolved';
             g.updatedAt = Date.now();
           } else if (payload.action === 'reset_game' && order.includes(actorId)) {
+            if (g.hostId && room.players[g.hostId] && g.hostId !== actorId) {
+              sendJson(req, res, 403, { ok: false, error: 'Only the room host can reset the match' });
+              return;
+            }
             g.turn = 1;
             g.activePlayerId = g.hostId && room.players[g.hostId] ? g.hostId : order[0];
             g.phase = 'main';

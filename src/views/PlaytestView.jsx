@@ -592,7 +592,18 @@ export function PlaytestView({
     pushPvpState(sessionId, snap);
   }, [mode, sessionId, localPlayerId, playerName, deck?.name, deck?.format, player, turn, lastLocalAction, selectedAttackers]);
 
-  // Poll PvP room + BroadcastChannel instant local sync
+  // Poll PvP room + BroadcastChannel instant local sync (strict > seq, multi-player safe, zero stale closures!)
+  const pvpGameRef = useRef(pvpGame);
+  pvpGameRef.current = pvpGame;
+  const pvpOpponentsRef = useRef(pvpOpponents);
+  pvpOpponentsRef.current = pvpOpponents;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  const lastOppActionMapRef = useRef(new Map());
+  const pollInflightRef = useRef(false);
+
   useEffect(() => {
     if (mode !== 'pvp' || !sessionId) return;
     let active = true;
@@ -600,25 +611,35 @@ export function PlaytestView({
     const ingestRoom = (room) => {
       if (!active || !room) return;
       const playersMap = room.players || {};
-      const opps = Object.values(playersMap).filter((p) => p?.playerId !== localPlayerId);
-      setPvpOpponents(opps);
-      const opp = opps[0] || null;
-      if (opp) {
-        if (!pvpOpponent) {
+      const opps = Object.values(playersMap).filter((p) => p?.playerId && p.playerId !== localPlayerId);
+      if (opps.length > 0) {
+        const hadAny = pvpOpponentsRef.current.length > 0;
+        const mergedMap = new Map(pvpOpponentsRef.current.map((o) => [o.playerId, o]));
+        for (const o of opps) {
+          mergedMap.set(o.playerId, o);
+          if (o.lastAction && lastOppActionMapRef.current.get(o.playerId) !== o.lastAction) {
+            lastOppActionMapRef.current.set(o.playerId, o.lastAction);
+            setLastOppActionSeen(o.lastAction);
+            appendLog(`[${o.playerName}] ${o.lastAction}`, o.turn || turn);
+          }
+        }
+        const merged = Array.from(mergedMap.values());
+        setPvpOpponents(merged);
+        const opp = merged[0] || null;
+        if (opp && !hadAny) {
           castVoice('pvp_join', { name: opp.playerName, sessionId });
           appendLog(`${opp.playerName} joined session ${sessionId}!`);
         }
-        if (opp.lastAction && opp.lastAction !== lastOppActionSeen) {
-          setLastOppActionSeen(opp.lastAction);
-          appendLog(`[${opp.playerName}] ${opp.lastAction}`, opp.turn || turn);
+        if (opp) {
+          setPvpOpponent(opp);
+          setTargetOppId((curr) => (curr && merged.some((o) => o.playerId === curr) ? curr : opp.playerId));
         }
-        setPvpOpponent(opp);
-        setTargetOppId((curr) => (curr && opps.some((o) => o.playerId === curr) ? curr : opp.playerId));
       }
 
       const g = room.game;
-      if (g && (g.seq || 0) >= prevPvpSeqRef.current) {
-        prevPvpSeqRef.current = g.seq || 0;
+      const incomingSeq = g?.seq || 0;
+      if (g && incomingSeq > prevPvpSeqRef.current) {
+        prevPvpSeqRef.current = incomingSeq;
         setPvpGame(g);
         setTurn(g.turn || 1);
 
@@ -628,10 +649,27 @@ export function PlaytestView({
           g.activePlayerId === localPlayerId &&
           g.phase === 'main'
         ) {
-          let drawnLabel = 'drew 1';
+          const snapPlayer = playerRef.current;
+          const untappedBf = snapPlayer.battlefield.map((c) => ({
+            ...c,
+            phasedOut: false,
+            tapped: false,
+            summoningSick: false,
+            crewed: false,
+            manaSpentThisTurn: false,
+            tappedForColor: null,
+            tappedForAmount: 0,
+          }));
+          const mods = getExtraDrawModifiers(untappedBf, getCard);
+          const totalToDraw = Math.min(1 + mods.extraDraws, snapPlayer.library.length);
+          const drawnLabel =
+            mods.extraDraws > 0
+              ? `drew ${totalToDraw} (1 + ${mods.extraDraws} extra)`
+              : `drew ${totalToDraw}`;
           setPlayer((prev) => {
-            const untappedBf = prev.battlefield.map((c) => ({
+            const bf = prev.battlefield.map((c) => ({
               ...c,
+              phasedOut: false,
               tapped: false,
               summoningSick: false,
               crewed: false,
@@ -639,25 +677,17 @@ export function PlaytestView({
               tappedForColor: null,
               tappedForAmount: 0,
             }));
-            const mods = getExtraDrawModifiers(untappedBf, getCard);
-            const totalToDraw = Math.min(1 + mods.extraDraws, prev.library.length);
-            drawnLabel =
-              mods.extraDraws > 0
-                ? `drew ${totalToDraw} (1 + ${mods.extraDraws} extra)`
-                : `drew ${totalToDraw}`;
-            setDrawsUsedThisTurn(1 + mods.extraDraws);
-            setTurnStepNotice(
-              mods.extraDraws > 0
-                ? `U → U → D · Drew 1 + ${mods.extraDraws} extra`
-                : 'U → U → D · Untap · Upkeep · Draw'
-            );
-            if (totalToDraw > 0) {
-              const drawn = prev.library.slice(0, totalToDraw);
-              const rest = prev.library.slice(totalToDraw);
-              return { ...prev, battlefield: untappedBf, library: rest, hand: [...prev.hand, ...drawn] };
-            }
-            return { ...prev, battlefield: untappedBf };
+            const drawCnt = Math.min(1 + mods.extraDraws, prev.library.length);
+            return drawCnt > 0
+              ? { ...prev, battlefield: bf, library: prev.library.slice(drawCnt), hand: [...prev.hand, ...prev.library.slice(0, drawCnt)] }
+              : { ...prev, battlefield: bf };
           });
+          setDrawsUsedThisTurn(1 + mods.extraDraws);
+          setTurnStepNotice(
+            mods.extraDraws > 0
+              ? `U → U → D · Drew 1 + ${mods.extraDraws} extra`
+              : 'U → U → D · Untap · Upkeep · Draw'
+          );
           setTokens((prev) => prev.map((t) => ({ ...t, tapped: false })));
           setManaPool({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
           setLandPlayedThisTurn(false);
@@ -675,7 +705,7 @@ export function PlaytestView({
           setActiveBlockTarget(g.attackers?.[0]?.uid || null);
           setPhase('declare_block');
           setTurnStage('combat');
-        } else if (g.phase === 'main' && phase === 'declare_block') {
+        } else if (g.phase === 'main' && phaseRef.current === 'declare_block') {
           setBotAttackers([]);
           setPlayerBlockMap({});
           setActiveBlockTarget(null);
@@ -688,8 +718,14 @@ export function PlaytestView({
     };
 
     const poll = async () => {
-      const room = await fetchPvpRoom(sessionId);
-      if (room) ingestRoom(room);
+      if (pollInflightRef.current) return;
+      pollInflightRef.current = true;
+      try {
+        const room = await fetchPvpRoom(sessionId);
+        if (room) ingestRoom(room);
+      } finally {
+        pollInflightRef.current = false;
+      }
     };
     poll();
     const timer = setInterval(poll, 850);
@@ -700,9 +736,11 @@ export function PlaytestView({
         ch = new BroadcastChannel(`sigil_pvp_${sessionId}`);
         ch.onmessage = (ev) => {
           if (ev.data?.type === 'state' && ev.data?.snapshot?.playerId !== localPlayerId) {
-            ingestRoom({ players: { [ev.data.snapshot.playerId]: ev.data.snapshot }, game: pvpGame });
+            ingestRoom({ players: { [ev.data.snapshot.playerId]: ev.data.snapshot }, game: pvpGameRef.current });
           } else if (ev.data?.type === 'game' && ev.data?.game) {
-            ingestRoom({ players: pvpOpponent ? { [pvpOpponent.playerId]: pvpOpponent } : {}, game: ev.data.game });
+            const pMap = {};
+            for (const o of pvpOpponentsRef.current) pMap[o.playerId] = o;
+            ingestRoom({ players: pMap, game: ev.data.game });
           }
         };
       }
@@ -715,7 +753,7 @@ export function PlaytestView({
       clearInterval(timer);
       if (ch) ch.close();
     };
-  }, [mode, sessionId, localPlayerId, lastOppActionSeen, pvpOpponent?.playerId, phase]);
+  }, [mode, sessionId, localPlayerId]);
 
   const startNewGame = (targetDeck = deck, keepMull = 0, targetBot = botDeck) => {
     if (!targetDeck) return;
@@ -1002,8 +1040,19 @@ export function PlaytestView({
     const nextT = turn + 1;
     setTurn(nextT);
     setTurnOwner('player');
-    let nextMaxDraws = 1;
-    let extraSrcNames = [];
+    const snapUntappedBf = player.battlefield.map((c) => ({
+      ...c,
+      phasedOut: false,
+      tapped: false,
+      summoningSick: false,
+      crewed: false,
+      manaSpentThisTurn: false,
+      tappedForColor: null,
+      tappedForAmount: 0,
+    }));
+    const mods = getExtraDrawModifiers(snapUntappedBf, getCard);
+    const nextMaxDraws = 1 + mods.extraDraws;
+    const extraSrcNames = mods.sources.map((s) => `${s.name} +${s.count}`);
     setPlayer((prev) => {
       // MTG Rule 702.26: Phased-out permanents phase IN before untap during your untap step!
       const untappedBf = prev.battlefield.map((c) => ({
@@ -1016,9 +1065,6 @@ export function PlaytestView({
         tappedForColor: null,
         tappedForAmount: 0,
       }));
-      const mods = getExtraDrawModifiers(untappedBf, getCard);
-      nextMaxDraws = 1 + mods.extraDraws;
-      extraSrcNames = mods.sources.map((s) => `${s.name} +${s.count}`);
       const countToDraw = drawCard ? Math.min(nextMaxDraws, prev.library.length) : 0;
       if (countToDraw > 0) {
         const drawn = prev.library.slice(0, countToDraw);
@@ -3200,7 +3246,7 @@ export function PlaytestView({
         attackerLife: oppState.life ?? 40,
         defenderLife: player.life,
         getStats: (item) =>
-          item.isToken
+          item.tokenStats
             ? getCreatureStats(getCard(item.name), item.tokenStats)
             : getEffectiveCreatureStats(item, player.battlefield.some((x) => x.uid === item.uid) ? player.battlefield : oppState.battlefield || []),
         attackerLabel: pvpOpponent?.playerName || 'Opponent',
@@ -3219,7 +3265,11 @@ export function PlaytestView({
         };
       });
       const summary = res.log.length ? res.log.join('; ') : 'Combat resolved';
-      sendPvpAction(sessionId, localPlayerId, 'resolve_combat', { summary }).then((r) => {
+      sendPvpAction(sessionId, localPlayerId, 'resolve_combat', {
+        summary,
+        deadAttackerUids: res.deadAttackerUids,
+        attackerLifeDelta: res.nextAttackerLife - (oppState.life ?? 40),
+      }).then((r) => {
         if (r?.game) {
           prevPvpSeqRef.current = r.game.seq || prevPvpSeqRef.current;
           setPvpGame(r.game);
@@ -3242,11 +3292,11 @@ export function PlaytestView({
       attackerLife: bot.life,
       defenderLife: player.life,
       getStats: (item) =>
-        item.isToken
+        item.tokenStats
           ? getCreatureStats(getCard(item.name), item.tokenStats)
           : player.battlefield.some((x) => x.uid === item.uid)
           ? getEffectiveCreatureStats(item, player.battlefield)
-          : getCreatureStats(getCard(item.name), item.tokenStats),
+          : getEffectiveCreatureStats(item, bot.battlefield),
       attackerLabel: 'Bot',
       defenderLabel: 'You',
     });
@@ -3355,7 +3405,7 @@ export function PlaytestView({
     return () => clearTimeout(timer);
   }, [battleCountdown, preBattle?.selectedDeckId]);
 
-  const handleCreateSession = () => {
+  const handleCreateSession = async () => {
     const cleanName = playerName.trim() || 'Planeswalker';
     savePlayerName(cleanName);
     setPlayerName(cleanName);
@@ -3367,7 +3417,7 @@ export function PlaytestView({
           ? 40
           : 20
         : Number(startingLifeOverride);
-    savePvpRules(
+    await savePvpRules(
       id,
       {
         format: deck?.format || 'Commander',
@@ -3679,14 +3729,22 @@ export function PlaytestView({
   }, [inCombatMode]);
 
   // Combat Mode keyboard shortcuts (Ctrl+Z Undo, Escape close modals, D Draw, U Untap, A Attack, L Log, Space End Turn)
+  const handleUndoRef = useRef(handleUndo);
+  handleUndoRef.current = handleUndo;
   useEffect(() => {
     if (!inCombatMode) return;
+    const hasOpenModal = Boolean(
+      declarationModal || modalSpell || farewellModal || overloadChoice || xDrainModal ||
+      handChoice || topSelect || gyPick || xWipe || pendingTargetSpell ||
+      activeMechanicCard || librarySearch || pendingCastWarning || showTokensMenu ||
+      showTimerMenu || showCasterMenu || peekZone
+    );
     const onKey = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        handleUndo();
+        handleUndoRef.current?.();
         return;
       }
       if (e.key === 'Escape') {
@@ -3695,8 +3753,8 @@ export function PlaytestView({
         else if (farewellModal) setFarewellModal(null);
         else if (overloadChoice) setOverloadChoice(null);
         else if (xDrainModal) setXDrainModal(null);
-        else if (handChoice) setHandChoice(null);
-        else if (topSelect) setTopSelect(null);
+        else if (handChoice && !handChoice.drawFirst) setHandChoice(null);
+        else if (topSelect && topSelect.mode !== 'pick') setTopSelect(null);
         else if (gyPick) setGyPick(null);
         else if (xWipe) setXWipe(null);
         else if (pendingTargetSpell) setPendingTargetSpell(null);
@@ -3709,7 +3767,7 @@ export function PlaytestView({
         else if (peekZone) setPeekZone(null);
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || hasOpenModal) return;
       const k = e.key.toLowerCase();
       if (k === 'd') { e.preventDefault(); handleDraw(); }
       else if (k === 'u') { e.preventDefault(); handleUntapAll(); }
@@ -3718,7 +3776,7 @@ export function PlaytestView({
         e.preventDefault();
         setSelectedAttackers([]);
         setPhase('declare_attack');
-      } else if (e.key === ' ' && phase === 'main' && !activeMechanicCard && !pendingTargetSpell && !librarySearch) {
+      } else if (e.key === ' ' && phase === 'main') {
         e.preventDefault();
         handleEndTurn();
       }
@@ -6442,30 +6500,64 @@ export function PlaytestView({
           </footer>
         </div>
 
-        {/* Docked Action Log Column (desktop) */}
+        {/* Docked Action Log Column (desktop) + slide-over drawer (mobile < 1024px) */}
         {showLog && (
-          <aside className="hidden lg:flex w-[252px] shrink-0 border-l border-[var(--line)] bg-[var(--surface)]/94 backdrop-blur-md p-3.5 flex-col gap-2">
-            <div className="flex items-center justify-between border-b border-[var(--line)] pb-2">
-              <span className="text-[12.5px] font-semibold inline-flex items-center gap-1.5">
-                <ScrollText className="w-3.5 h-3.5" />
-                Action Log
-              </span>
-              <div className="flex items-center gap-2">
-                <button onClick={() => setGameLog([])} className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer">Clear</button>
-                <button onClick={() => setShowLog(false)} className="p-1 rounded hover:bg-[var(--surface-subtle)] cursor-pointer">
-                  <X className="w-3.5 h-3.5" />
-                </button>
+          <>
+            <aside className="hidden lg:flex w-[252px] shrink-0 border-l border-[var(--line)] bg-[var(--surface)]/94 backdrop-blur-md p-3.5 flex-col gap-2">
+              <div className="flex items-center justify-between border-b border-[var(--line)] pb-2">
+                <span className="text-[12.5px] font-semibold inline-flex items-center gap-1.5">
+                  <ScrollText className="w-3.5 h-3.5" />
+                  Action Log
+                </span>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setGameLog([])} className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer">Clear</button>
+                  <button onClick={() => setShowLog(false)} className="p-1 rounded hover:bg-[var(--surface-subtle)] cursor-pointer" aria-label="Close action log">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                {gameLog.map((entry) => (
+                  <div key={entry.id} className="text-[11.5px] leading-snug text-[var(--ink-secondary)]">
+                    <span className="font-mono-num text-[10px] text-[var(--ink-muted)] mr-1.5">T{entry.turn}</span>
+                    {entry.msg}
+                  </div>
+                ))}
+              </div>
+            </aside>
+            <div className="lg:hidden fixed inset-0 z-[95] bg-black/50 backdrop-blur-[2px] flex justify-end" onClick={() => setShowLog(false)}>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-[min(86vw,320px)] h-full bg-[var(--bg)] border-l border-[var(--line-strong)] p-4 flex flex-col gap-2.5"
+                style={{ boxShadow: 'var(--shadow-float)' }}
+              >
+                <div className="flex items-center justify-between border-b border-[var(--line)] pb-2">
+                  <span className="text-[13px] font-semibold inline-flex items-center gap-1.5">
+                    <ScrollText className="w-4 h-4" />
+                    Action Log
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => setGameLog([])} className="text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer">Clear</button>
+                    <button onClick={() => setShowLog(false)} className="p-1 rounded hover:bg-[var(--surface-subtle)] cursor-pointer" aria-label="Close action log">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                  {gameLog.length === 0 ? (
+                    <div className="text-[12px] text-[var(--ink-muted)] py-6 text-center">No actions yet</div>
+                  ) : (
+                    gameLog.map((entry) => (
+                      <div key={entry.id} className="text-[12px] leading-snug text-[var(--ink-secondary)]">
+                        <span className="font-mono-num text-[10.5px] text-[var(--ink-muted)] mr-1.5">T{entry.turn}</span>
+                        {entry.msg}
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-              {gameLog.map((entry) => (
-                <div key={entry.id} className="text-[11.5px] leading-snug text-[var(--ink-secondary)]">
-                  <span className="font-mono-num text-[10px] text-[var(--ink-muted)] mr-1.5">T{entry.turn}</span>
-                  {entry.msg}
-                </div>
-              ))}
-            </div>
-          </aside>
+          </>
         )}
       </div>
 
@@ -7385,6 +7477,7 @@ export function PlaytestView({
                   const { kind, sourceItem, sourceCard, plan } = pendingTargetSpell;
                   if (kind === 'spell') {
                     if (plan) applyPaymentPlan(plan);
+                    setSpellsCastThisTurn((n) => n + 1);
                     setPlayer((p) => ({
                       ...p,
                       hand: p.hand.filter((c) => c.uid !== sourceItem.uid),
@@ -7518,9 +7611,11 @@ export function PlaytestView({
                     }));
                     appendLog(`${sourceItem.name}: put +1/+1 counter on ${targetItem.name}`);
                   } else if (eff === 'damage') {
-                    const stats = getCreatureStats(targetCard, targetItem.tokenStats);
+                    const bfForTarget = owner === 'bot' ? bot.battlefield : player.battlefield;
+                    const stats = getEffectiveCreatureStats(targetItem, bfForTarget);
                     const dmg = targetSpec.amount || 1;
-                    if (dmg >= stats.toughness) {
+                    const isIndestructible = Boolean(stats.keywords?.includes('indestructible'));
+                    if (dmg >= stats.toughness && !isIndestructible) {
                       setter((st) => {
                         const res = detachFromRemovedUids(st.battlefield, new Set([targetItem.uid]));
                         return {
@@ -7612,14 +7707,16 @@ export function PlaytestView({
                   <h3 className="text-[18px] font-semibold mt-0.5">{handChoice.sourceName}</h3>
                   <p className="text-[12.5px] text-[var(--ink-secondary)] mt-0.5">{handChoice.prompt}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setHandChoice(null)}
-                  className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {!handChoice.drawFirst && (
+                  <button
+                    type="button"
+                    onClick={() => setHandChoice(null)}
+                    className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer"
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
               <div className="flex-1 overflow-y-auto grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3 pr-1">
@@ -7760,9 +7857,11 @@ export function PlaytestView({
                   </div>
                   <h3 className="text-[18px] font-semibold mt-0.5">{topSelect.sourceName}</h3>
                 </div>
-                <button type="button" onClick={() => setTopSelect(null)} className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer" aria-label="Close">
-                  <X className="w-4 h-4" />
-                </button>
+                {topSelect.mode !== 'pick' && (
+                  <button type="button" onClick={() => setTopSelect(null)} className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer" aria-label="Close">
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
               {topSelect.cards.length === 0 ? (
@@ -8911,12 +9010,12 @@ export function PlaytestView({
       {/* Live Combat Caster Subtitle Ticker */}
       {casterLine &&
         createPortal(
-          <div className="fixed bottom-[132px] left-1/2 -translate-x-1/2 z-[125] pointer-events-none px-4 max-w-[92vw]">
+          <div className="fixed bottom-[132px] inset-x-0 z-[80] pointer-events-none flex justify-center px-3">
             <div
-              className="animate-modal inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium shadow-lg"
+              className="animate-modal max-w-full inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-medium shadow-lg"
             >
               <Volume2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{casterLine}</span>
+              <span className="truncate min-w-0">{casterLine}</span>
             </div>
           </div>,
           document.body

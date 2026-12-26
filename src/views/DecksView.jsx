@@ -303,7 +303,7 @@ function CreateDeckModal({ open, onClose, onCreate }) {
           <div>
             <label className="block text-[12px] text-[var(--ink-secondary)] mb-1.5">Format</label>
             <div className="grid grid-cols-2 gap-2">
-              {['Commander', 'Modern', 'Standard', 'Pioneer'].map((fmt) => (
+              {['Commander', 'Modern', 'Standard', 'Pioneer', 'Legacy', 'Vintage', 'Pauper'].map((fmt) => (
                 <button
                   type="button"
                   key={fmt}
@@ -532,11 +532,16 @@ const ANY_NUMBER_CARDS = new Set([
         }
       }
       const allowsAnyNumber = BASIC_LANDS.has(entry.name) || ANY_NUMBER_CARDS.has(entry.name);
-      if (rule.singleton && entry.qty > 1 && !allowsAnyNumber) {
-        issues.push(`${entry.name} exceeds singleton limit (${entry.qty} copies).`);
+      const totalAcrossBoards = activeDeck.cards
+        .filter((x) => x.name.toLowerCase() === entry.name.toLowerCase())
+        .reduce((sum, x) => sum + (x.qty || 0), 0);
+      if (rule.singleton && totalAcrossBoards > 1 && !allowsAnyNumber && entry.board !== 'sideboard') {
+        const msg = `${entry.name} exceeds singleton limit (${totalAcrossBoards} copies).`;
+        if (!issues.includes(msg)) issues.push(msg);
       }
-      if (!rule.singleton && entry.qty > 4 && !allowsAnyNumber) {
-        issues.push(`${entry.name} exceeds 4-copy limit (${entry.qty} copies).`);
+      if (!rule.singleton && totalAcrossBoards > 4 && !allowsAnyNumber && entry.board !== 'sideboard') {
+        const msg = `${entry.name} exceeds 4-copy limit (${totalAcrossBoards} copies).`;
+        if (!issues.includes(msg)) issues.push(msg);
       }
     }
 
@@ -554,7 +559,9 @@ const ANY_NUMBER_CARDS = new Set([
       );
     }
 
-    const totalPips = ['W', 'U', 'B', 'R', 'G'].reduce((a, k) => a + (colorPips[k] || 0), 0) || 1;
+    const rawPipSum = ['W', 'U', 'B', 'R', 'G'].reduce((a, k) => a + (colorPips[k] || 0), 0);
+    const totalPips = rawPipSum || 1;
+    const pipLabel = Number.isInteger(rawPipSum) ? String(rawPipSum) : rawPipSum.toFixed(1);
     const maxCurve = Math.max(...curve.map((c) => c.count), 1);
     const landCount = typeCounts.Land || 0;
     const lowCostSpells = (curve[0]?.count || 0) + (curve[1]?.count || 0);
@@ -583,6 +590,8 @@ const ANY_NUMBER_CARDS = new Set([
       curve,
       maxCurve,
       colorPips,
+      rawPipSum,
+      pipLabel,
       totalPips,
       typeCounts,
       issues,
@@ -666,11 +675,13 @@ const ANY_NUMBER_CARDS = new Set([
 
   // --- DECK LIBRARY VIEW ---
   if (!activeDeck) {
-    const folderTabs = ['All', 'Commander', 'Modern', 'Standard', 'Brewing', 'Competitive', 'Casual'];
+    const folderTabs = ['All', 'Commander', 'Modern', 'Standard', 'Pioneer', 'Legacy', 'Vintage', 'Pauper', 'Brewing', 'Competitive', 'Casual'];
     const filteredDecks = decks.filter((d) => {
       if (folderFilter === 'All') return true;
       return d.format === folderFilter || d.folder === folderFilter;
     });
+    const effectiveFilter = filteredDecks.length > 0 || folderFilter === 'All' ? folderFilter : 'All';
+    const visibleDecks = effectiveFilter === 'All' ? decks : filteredDecks;
 
     return (
       <div className="animate-view space-y-6 pb-12">
@@ -732,7 +743,7 @@ const ANY_NUMBER_CARDS = new Set([
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-          {filteredDecks.map((deck) => {
+          {visibleDecks.map((deck) => {
             const cover = getCard(deck.coverCard || deck.commander || deck.cards[0]?.name);
             let req = 0;
             let own = 0;
@@ -848,6 +859,8 @@ const ANY_NUMBER_CARDS = new Set([
     curve,
     maxCurve,
     colorPips,
+    rawPipSum,
+    pipLabel,
     totalPips,
     issues,
     odds,
@@ -1050,13 +1063,15 @@ const ANY_NUMBER_CARDS = new Set([
               <Play className="w-4 h-4" />
               Playtest
             </button>
-            <button
-              onClick={() => onOpenAddCardToDeck(activeDeck.id)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-[#15171a] text-[13px] font-medium hover:bg-white/90 transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Add Card
-            </button>
+            {!isSharedView && (
+              <button
+                onClick={() => onOpenAddCardToDeck(activeDeck.id)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-[#15171a] text-[13px] font-medium hover:bg-white/90 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Add Card
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1064,6 +1079,7 @@ const ANY_NUMBER_CARDS = new Set([
       {/* Builder Coach Panel (toggled from Deck Banner) */}
       {coachOpen && !isSharedView && (
         <DeckBuilderCoach
+          key={activeDeck.id}
           deck={activeDeck}
           getCard={getCard}
           ownedMap={ownedMap}
@@ -1134,7 +1150,7 @@ const ANY_NUMBER_CARDS = new Set([
         <div className="lg:col-span-3 space-y-3 lg:border-r border-[var(--line)] lg:pr-6">
           <div className="flex items-center justify-between">
             <div className="text-[13px] font-semibold">Mana Pips</div>
-            <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{totalPips} symbols</span>
+            <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{rawPipSum > 0 ? `${pipLabel} symbols` : '0 colored'}</span>
           </div>
           <div className="h-3 rounded-full overflow-hidden flex bg-[var(--surface-subtle)]">
             {[
@@ -1346,34 +1362,36 @@ const ANY_NUMBER_CARDS = new Set([
                           </button>
                         )}
 
-                        <div
-                          className="absolute bottom-2 inset-x-2 z-20 flex items-center justify-between opacity-100 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
-                          onMouseEnter={() => setHoverPreview(null)}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="inline-flex items-center rounded-full bg-black/75 text-white overflow-hidden">
+                        {!isSharedView && (
+                          <div
+                            className="absolute bottom-2 inset-x-2 z-20 flex items-center justify-between opacity-100 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                            onMouseEnter={() => setHoverPreview(null)}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center rounded-full bg-black/75 text-white overflow-hidden">
+                              <button
+                                onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -1)}
+                                aria-label={`Remove one ${entry.name}`}
+                                className="p-1.5 hover:bg-white/20 cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, 1)}
+                                aria-label={`Add one ${entry.name}`}
+                                className="p-1.5 hover:bg-white/20 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
                             <button
-                              onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -1)}
-                              aria-label={`Remove one ${entry.name}`}
-                              className="p-1.5 hover:bg-white/20 cursor-pointer"
+                              onClick={() => onToggleDeckCardProxy(activeDeck.id, entry.name, entry.board)}
+                              className="px-2 py-1 rounded-full bg-black/75 text-white text-[10px] hover:bg-white/25 cursor-pointer"
                             >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, 1)}
-                              aria-label={`Add one ${entry.name}`}
-                              className="p-1.5 hover:bg-white/20 cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
+                              {entry.proxy ? 'Unproxy' : 'Proxy'}
                             </button>
                           </div>
-                          <button
-                            onClick={() => onToggleDeckCardProxy(activeDeck.id, entry.name, entry.board)}
-                            className="px-2 py-1 rounded-full bg-black/75 text-white text-[10px] hover:bg-white/25 cursor-pointer"
-                          >
-                            {entry.proxy ? 'Unproxy' : 'Proxy'}
-                          </button>
-                        </div>
+                        )}
                       </div>
                       <div className="mt-2 px-0.5 space-y-0.5">
                         <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -1439,23 +1457,29 @@ const ANY_NUMBER_CARDS = new Set([
                       className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-[var(--surface-subtle)]/50 transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <div className="inline-flex items-center rounded border border-[var(--line)] shrink-0">
-                          <button
-                            onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -1)}
-                            className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
-                          >
-                            <Minus className="w-2.5 h-2.5" />
-                          </button>
-                          <span className="font-mono-num text-[11.5px] px-1.5 font-medium">
-                            {entry.qty}
+                        {!isSharedView ? (
+                          <div className="inline-flex items-center rounded border border-[var(--line)] shrink-0">
+                            <button
+                              onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, -1)}
+                              className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
+                            >
+                              <Minus className="w-2.5 h-2.5" />
+                            </button>
+                            <span className="font-mono-num text-[11.5px] px-1.5 font-medium">
+                              {entry.qty}
+                            </span>
+                            <button
+                              onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, 1)}
+                              className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
+                            >
+                              <Plus className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-mono-num text-[11.5px] px-1.5 font-medium text-[var(--ink-muted)] shrink-0">
+                            {entry.qty}×
                           </span>
-                          <button
-                            onClick={() => onUpdateDeckCardQty(activeDeck.id, entry.name, entry.board, 1)}
-                            className="p-1 hover:bg-[var(--surface-subtle)] cursor-pointer"
-                          >
-                            <Plus className="w-2.5 h-2.5" />
-                          </button>
-                        </div>
+                        )}
                         <button
                           onClick={() => onInspectCard(entry.name)}
                           className="text-[13px] font-medium text-[var(--ink)] hover:underline truncate cursor-pointer text-left"
@@ -1477,7 +1501,7 @@ const ANY_NUMBER_CARDS = new Set([
                         <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)] w-14 text-right">
                           {formatUSD((card.usd || 0) * entry.qty)}
                         </span>
-                        {entry.board !== 'commander' && (
+                        {!isSharedView && entry.board !== 'commander' && (
                           <button
                             onClick={() =>
                               onMoveDeckCardBoard(

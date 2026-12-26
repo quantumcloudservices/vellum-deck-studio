@@ -123,7 +123,6 @@
       radial-gradient(ellipse 52% 46% at 4% 94%, var(--aura-2), transparent 65%),
       radial-gradient(ellipse 48% 42% at 52% 38%, var(--aura-3), transparent 72%),
       var(--bg);
-    background-attachment: fixed;
     color: var(--ink);
   }
 
@@ -674,6 +673,16 @@
     border: none !important;
     box-shadow: none !important;
     margin: 0 auto !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body::before,
+    .animate-to-grave,
+    .animate-to-exile,
+    .animate-view,
+    .animate-modal {
+      animation: none !important;
+      transition: none !important;
+    }
   }
   @page {
     size: auto;

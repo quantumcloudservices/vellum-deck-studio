@@ -47,7 +47,8 @@ service cloud.firestore {
         && request.resource.data.displayName.size() <= 60
         && request.resource.data.handle is string
         && request.resource.data.handle.matches('^[a-z0-9_]{3,20}$')
-        && (!('bio' in request.resource.data) || (request.resource.data.bio is string && request.resource.data.bio.size() <= 240));
+        && (!('bio' in request.resource.data) || (request.resource.data.bio is string && request.resource.data.bio.size() <= 240))
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL == null || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 500 && request.resource.data.photoURL.matches('^https://.*')));
       allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
@@ -106,13 +107,20 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && request.auth.uid in resource.data.participants
         && request.resource.data.participants == resource.data.participants
+        && request.resource.data.fromUid == resource.data.fromUid
+        && request.resource.data.toUid == resource.data.toUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && resource.data.status != 'blocked'
         && (
           (resource.data.status == 'pending'
             && request.auth.uid == resource.data.toUid
-            && request.resource.data.status in ['accepted', 'declined', 'blocked']) ||
-          (request.resource.data.status == 'blocked')
+            && request.resource.data.status in ['accepted', 'declined']) ||
+          (request.resource.data.status == 'blocked'
+            && request.resource.data.blockedBy == request.auth.uid)
         );
-      allow delete: if isSignedIn() && request.auth.uid in resource.data.participants;
+      allow delete: if isSignedIn()
+        && request.auth.uid in resource.data.participants
+        && (resource.data.status != 'blocked' || resource.data.blockedBy == request.auth.uid);
     }
 
     // 7. Community Feed Posts (notes, shared decks, deck ideas, pulls, trade alerts)
@@ -136,7 +144,12 @@ service cloud.firestore {
         && (!('cards' in request.resource.data) || (request.resource.data.cards is list && request.resource.data.cards.size() <= 150));
       allow update: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.visibility in ['friends', 'public']
+        && request.resource.data.kind in ['note', 'deck', 'idea', 'pull', 'trade']
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 1000
+        && (!('cards' in request.resource.data) || (request.resource.data.cards is list && request.resource.data.cards.size() <= 150));
       allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
 
       match /comments/{commentId} {
@@ -162,8 +175,20 @@ service cloud.firestore {
       }
 
       match /reactions/{uid} {
-        allow read: if isSignedIn();
-        allow create, update, delete: if isSignedIn() && request.auth.uid == uid;
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/communityPosts/$(postId)).data.ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/communityPosts/$(postId)).data.visibility == 'public' ||
+          (get(/databases/$(database)/documents/communityPosts/$(postId)).data.visibility == 'friends' &&
+            isAcceptedFriend(get(/databases/$(database)/documents/communityPosts/$(postId)).data.ownerUid))
+        );
+        allow create, update, delete: if isSignedIn()
+          && request.auth.uid == uid
+          && (
+            get(/databases/$(database)/documents/communityPosts/$(postId)).data.ownerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/communityPosts/$(postId)).data.visibility == 'public' ||
+            (get(/databases/$(database)/documents/communityPosts/$(postId)).data.visibility == 'friends' &&
+              isAcceptedFriend(get(/databases/$(database)/documents/communityPosts/$(postId)).data.ownerUid))
+          );
       }
     }
 
@@ -213,6 +238,9 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.participants
         && request.resource.data.toUid in request.resource.data.participants
         && request.resource.data.status == 'pending'
+        && (!('lastActionBy' in request.resource.data) || request.resource.data.lastActionBy == request.auth.uid)
+        && (!('cashAdjustmentUsd' in request.resource.data) || request.resource.data.cashAdjustmentUsd is number)
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 400))
         && request.resource.data.offerCards is list
         && request.resource.data.offerCards.size() <= 50
         && request.resource.data.requestCards is list
@@ -222,12 +250,57 @@ service cloud.firestore {
         && request.resource.data.participants == resource.data.participants
         && request.resource.data.fromUid == resource.data.fromUid
         && request.resource.data.toUid == resource.data.toUid
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
         && request.resource.data.status in ['pending', 'countered', 'accepted', 'declined', 'completed', 'cancelled']
-        && (request.resource.data.status != 'completed' || (request.resource.data.fromConfirmed == true && request.resource.data.toConfirmed == true))
-        && (request.resource.data.fromConfirmed == resource.data.fromConfirmed || request.auth.uid == resource.data.fromUid)
-        && (request.resource.data.toConfirmed == resource.data.toConfirmed || request.auth.uid == resource.data.toUid)
+        && request.resource.data.offerCards is list
+        && request.resource.data.offerCards.size() <= 50
+        && request.resource.data.requestCards is list
+        && request.resource.data.requestCards.size() <= 50
+        && (!('cashAdjustmentUsd' in request.resource.data) || request.resource.data.cashAdjustmentUsd is number)
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 400))
         && (request.resource.data.fromApplied == resource.data.fromApplied || request.auth.uid == resource.data.fromUid)
-        && (request.resource.data.toApplied == resource.data.toApplied || request.auth.uid == resource.data.toUid);
+        && (request.resource.data.toApplied == resource.data.toApplied || request.auth.uid == resource.data.toUid)
+        && (
+          // Lock card/cash/note payload once accepted, confirmed, or terminal
+          (request.resource.data.offerCards == resource.data.offerCards
+            && request.resource.data.requestCards == resource.data.requestCards
+            && request.resource.data.cashAdjustmentUsd == resource.data.cashAdjustmentUsd
+            && request.resource.data.note == resource.data.note) ||
+          (resource.data.status in ['pending', 'countered']
+            && resource.data.fromConfirmed != true
+            && resource.data.toConfirmed != true
+            && request.resource.data.status == 'countered')
+        )
+        && (
+          // Same-status update (routing picks before confirm, or setting own applied flag on completed)
+          (request.resource.data.status == resource.data.status
+            && request.resource.data.fromConfirmed == resource.data.fromConfirmed
+            && request.resource.data.toConfirmed == resource.data.toConfirmed) ||
+          // Confirming hands-on swap inside accepted trade
+          (resource.data.status == 'accepted'
+            && request.resource.data.status in ['accepted', 'completed']
+            && (request.resource.data.fromConfirmed == resource.data.fromConfirmed || request.auth.uid == resource.data.fromUid)
+            && (request.resource.data.toConfirmed == resource.data.toConfirmed || request.auth.uid == resource.data.toUid)
+            && (request.resource.data.status != 'completed' || (request.resource.data.fromConfirmed == true && request.resource.data.toConfirmed == true))) ||
+          // Counter-offer flips turn cleanly and resets confirmations
+          (resource.data.status in ['pending', 'countered']
+            && request.resource.data.status == 'countered'
+            && request.resource.data.lastActionBy == request.auth.uid
+            && request.resource.data.fromConfirmed == false
+            && request.resource.data.toConfirmed == false) ||
+          // Accept or decline requires the OTHER party (never self-accept!)
+          (resource.data.status in ['pending', 'countered']
+            && request.resource.data.status in ['accepted', 'declined']
+            && request.resource.data.lastActionBy == request.auth.uid
+            && (
+              ('lastActionBy' in resource.data && request.auth.uid != resource.data.lastActionBy) ||
+              (!('lastActionBy' in resource.data) && request.auth.uid == resource.data.toUid)
+            )) ||
+          // Cancel allowed only for original sender / last actor while pending/countered
+          (resource.data.status in ['pending', 'countered']
+            && request.resource.data.status == 'cancelled'
+            && (request.auth.uid == resource.data.fromUid || ('lastActionBy' in resource.data && request.auth.uid == resource.data.lastActionBy)))
+        );
       allow delete: if isSignedIn()
         && request.auth.uid in resource.data.participants
         && resource.data.status in ['pending', 'declined', 'cancelled'];

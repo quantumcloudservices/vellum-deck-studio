@@ -1,9 +1,42 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 export const CHANGELOG = [
+  {
+    version: '1.7.0',
+    date: 'Dec 25, 2026',
+    title: 'Full Security, Rules, Engine & Performance Hardening Pass',
+    summary:
+      'End-to-end audit fixes across Firestore rules, cloud sync isolation, Trade counter-offers, Proxy duplex alignment, Playtest combat/mana/PvP accuracy, Scanner reliability, and lazy-loaded bundle speed.',
+    changes: [
+      {
+        type: 'improved',
+        text: 'Lazy-loaded all major views (Decks, Playtest, Atlas, Community, Scanner, Smart Brew, Collection, Buy List, Trade List, Account), cutting initial JS bundle size from ~1.15 MB down to ~419 kB (108 kB gzip).',
+      },
+      {
+        type: 'fixed',
+        text: 'Community & Security: Fixed profile edits failing on immutable handle/friendCode writes, fixed counter-offer turn deadlocks, gated reactions on post visibility, added strict trade proposal state-transition locks, hardened relay/dev-PvP token verification & payload limits, and routed BYO TTS keys directly from browser to provider (matching our Privacy Policy).',
+      },
+      {
+        type: 'fixed',
+        text: 'Cloud Sync & Isolation: Hydrated cloud vaults on reload/Google redirect, showed honest sync states, added Firestore 1 MB guard + rollback-safe account deletion + IndexedDB recovery fallback, isolated vaults/history charts per account, and fixed Atlas trade transfers (poolCards).',
+      },
+      {
+        type: 'fixed',
+        text: 'Proxy, Atlas, Buy List & Scanner: Corrected duplex short/long-edge card back alignment, added iOS filter fallback, image timeouts, 108-card warning, and jsPDF alias dedup. Fixed Atlas Import filename/fix-search/foil math, Scryfall pagination/etched prices/maybeboard skipping, full print/finish preservation, Buy List ownership decrements & exact CSV sets, live set completion, and Scanner Price-Check Queue + single-flight OCR.',
+      },
+      {
+        type: 'fixed',
+        text: 'Playtest, Mana, Bot AI & PvP: Fixed Gilded Lotus surplus mana, phased-out permanents, first/double strike, trample+lifelink, infect vs indestructible, menace blocking, completed Draconic Fury to 100 cards, pure React turn-draw state updates, strict PvP polling + multi-player action tracking, modal-safe keyboard shortcuts, and mobile Action Log drawer.',
+      },
+      {
+        type: 'fixed',
+        text: 'PWA & Accessibility: Preserved cached card art across shell updates, restricted HTML fallback to navigations, added chunk-error recovery, split manifest maskable icons, safe-area mobile toasts, and expanded reduced-motion & Escape handling.',
+      },
+    ],
+  },
   {
     version: '1.6.0',
     date: 'Dec 25, 2026',

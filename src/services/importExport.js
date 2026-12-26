@@ -753,8 +753,10 @@ export function exportCollectionAs(format, entries, getCard, scopeLabel = 'colle
   if (format === 'txt') {
     const lines = entries.map((e) => {
       const card = getCard(e.name);
-      const setPart = card.set ? ` (${card.set})` : '';
-      const cnPart = card.set && card.collectorNumber ? ` ${card.collectorNumber}` : '';
+      const setCode = e.set || card.set || '';
+      const cn = e.collectorNumber || card.collectorNumber || '';
+      const setPart = setCode ? ` (${setCode})` : '';
+      const cnPart = setCode && cn ? ` ${cn}` : '';
       const foilPart = e.foil ? ' *F*' : '';
       return `${e.qty} ${e.name}${setPart}${cnPart}${foilPart}`;
     });
@@ -842,12 +844,12 @@ export function downloadImportTemplate(target = 'collection') {
       ? [
           { Board: 'Commander', Qty: 1, Name: 'Atraxa, Grand Unifier', Set: 'ONE', 'Collector Number': '196' },
           { Board: 'Main', Qty: 1, Name: 'Sol Ring', Set: 'CMM', 'Collector Number': '410' },
-          { Board: 'Main', Qty: 1, Name: 'Rhystic Study', Set: 'WOT', 'Collector Number': '62' },
+          { Board: 'Main', Qty: 1, Name: 'Rhystic Study', Set: 'WOT', 'Collector Number': '25' },
           { Board: 'Sideboard', Qty: 1, Name: 'Veil of Summer', Set: 'M20', 'Collector Number': '198' },
         ]
       : [
           { Name: 'Sol Ring', Qty: 2, Set: 'CMM', 'Collector Number': '410', Finish: 'Non-Foil', Condition: 'NM', Binder: 'Staples' },
-          { Name: 'Rhystic Study', Qty: 1, Set: 'WOT', 'Collector Number': '62', Finish: 'Foil', Condition: 'NM', Binder: 'Staples' },
+          { Name: 'Rhystic Study', Qty: 1, Set: 'WOT', 'Collector Number': '25', Finish: 'Foil', Condition: 'NM', Binder: 'Staples' },
           { Name: 'Lightning Bolt', Qty: 4, Set: '2X2', 'Collector Number': '117', Finish: 'Non-Foil', Condition: 'LP', Binder: 'Modern' },
         ];
   const ws = XLSX.utils.json_to_sheet(rows);

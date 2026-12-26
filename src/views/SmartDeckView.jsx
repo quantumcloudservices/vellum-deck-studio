@@ -122,7 +122,9 @@ export function SmartDeckView({
 
   const handleSwapCommander = (cmdrCard) => {
     if (!result) return;
-    const withoutOld = result.cards.filter((c) => c.board !== 'commander');
+    const withoutOld = result.cards.filter(
+      (c) => c.board !== 'commander' && c.name.toLowerCase() !== cmdrCard.name.toLowerCase()
+    );
     const updatedCards = [
       { name: cmdrCard.name, qty: 1, board: 'commander', proxy: false },
       ...withoutOld,
@@ -398,12 +400,13 @@ export function SmartDeckView({
             <button
               key={ex.label}
               type="button"
+              disabled={generating}
               onClick={() => {
                 setPrompt(ex.prompt);
                 setFormat(ex.format);
                 runGenerate(ex.prompt, ex.format);
               }}
-              className="px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--bg)]/70 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+              className="px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--bg)]/70 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {ex.label}
             </button>

@@ -192,7 +192,10 @@ export function AtlasImportModal({
         missingCount += 1;
         const missQty = Math.max(0, r.qty - r._ownedQty);
         missingCopies += missQty;
-        missingValue += missQty * Number(r._card?.usd || 0);
+        const unit = r.foil
+          ? Number(r._card?.usdFoil ?? (r._card?.usd || 0) * 1.65)
+          : Number(r._card?.usd || 0);
+        missingValue += missQty * unit;
       }
       if (r._status === 'fuzzy' || r._status === 'unmatched') issueCount += 1;
       if (r._dest === 'core') coreDestCount += 1;
@@ -329,7 +332,15 @@ export function AtlasImportModal({
       prev.map((row, i) => {
         if (i !== idx) return row;
         return buildReviewRow(
-          { ...row, name: cardObj.name, _card: cardObj, _status: 'fixed', _suggestion: null },
+          {
+            ...row,
+            name: cardObj.name,
+            set: cardObj.set || '',
+            collectorNumber: cardObj.collectorNumber || '',
+            _card: cardObj,
+            _status: 'fixed',
+            _suggestion: null,
+          },
           cardObj
         );
       })
@@ -358,12 +369,14 @@ export function AtlasImportModal({
   };
 
   const handleCommit = () => {
-    const newCardsToCache = rows.map((r) => r._card).filter((c) => c?.name && c?.imageNormal);
-    if (newCardsToCache.length) onCacheCards?.(newCardsToCache);
-    if (Object.keys(resolvedCache).length) {
-      const cacheArr = Object.values(resolvedCache).filter((c) => c?.name && c?.imageNormal);
-      if (cacheArr.length) onCacheCards?.(cacheArr);
+    const cacheMap = new Map();
+    for (const c of rows.map((r) => r._card)) {
+      if (c?.name && c?.imageNormal) cacheMap.set(c.name, c);
     }
+    for (const c of Object.values(resolvedCache)) {
+      if (c?.name && c?.imageNormal && !cacheMap.has(c.name)) cacheMap.set(c.name, c);
+    }
+    if (cacheMap.size) onCacheCards?.([...cacheMap.values()]);
 
     const core = [];
     const poolExisting = [];
@@ -602,9 +615,9 @@ export function AtlasImportModal({
               {fileResult ? (
                 <div className="flex flex-wrap items-center justify-center gap-3 text-[13px]">
                   <FileSpreadsheet className="w-5 h-5 text-[var(--positive)]" />
-                  <span className="font-medium text-[var(--ink)]">{fileResult.fileName}</span>
+                  <span className="font-medium text-[var(--ink)]">{fileResult.filename || fileResult.fileName}</span>
                   <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)]">
-                    {fileResult.format} · {fileResult.entries.length} cards
+                    {fileResult.formatDetected || fileResult.format || 'Decklist'} · {fileResult.entries.length} cards
                   </span>
                   <button
                     type="button"
@@ -681,7 +694,7 @@ export function AtlasImportModal({
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-mono-num text-[var(--ink-secondary)]">
                   <CheckCircle2 className="w-3.5 h-3.5 text-[var(--positive)]" />
                   <span>
-                    Detected: <strong className="text-[var(--ink)]">{parsed.format || 'Decklist'}</strong> ·{' '}
+                    Detected: <strong className="text-[var(--ink)]">{parsed.formatDetected || parsed.format || 'Decklist'}</strong> ·{' '}
                     {parsed.entries.length} unique ({parsed.entries.reduce((s, e) => s + (e.qty || 1), 0)} copies)
                   </span>
                 </div>
@@ -960,7 +973,14 @@ export function AtlasImportModal({
 
                           <button
                             type="button"
-                            onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+                            onClick={() => {
+                              setRows((prev) => prev.filter((_, i) => i !== idx));
+                              setFixingIdx((cur) => {
+                                if (cur === null) return null;
+                                if (cur === idx) return null;
+                                return cur > idx ? cur - 1 : cur;
+                              });
+                            }}
                             className="p-1 rounded-lg text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
                             aria-label={`Remove ${r.name} from import`}
                           >

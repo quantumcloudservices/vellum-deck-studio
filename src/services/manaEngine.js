@@ -86,6 +86,9 @@ export function parseManaCostDetailed(manaCost = '', extraGeneric = 0) {
         const col = parts.find((p) => COLOR_KEYS.includes(p));
         if (col) phyrexian.push(col);
         else generic += 1;
+      } else if (/^2\/[WUBRG]$/.test(sym)) {
+        // Twobrid mana ({2/W}): counts as generic 2 fallback (or 1 colored)
+        generic += 2;
       } else {
         const opts = parts.filter((p) => COLOR_KEYS.includes(p));
         if (opts.length) hybrid.push(opts);
@@ -152,15 +155,20 @@ export function getPermanentManaSource(card, deckColors = []) {
   }
 
   if (isLand || (/\{t\}/.test(textLow) && /add\s+\{[wubrgc]\}/.test(textLow))) {
-    const addBlocks = textLow.match(/add\s+(?:\{[wubrgc]\}\s*(?:or\s+)?)+/g) || [];
-    for (const blk of addBlocks) {
-      const syms = (blk.match(/\{([wubrgc])\}/gi) || []).map((s) =>
-        s.replace(/[{}]/g, '').toUpperCase()
-      );
-      if (!blk.includes(' or ') && syms.length > 1) {
-        amount = Math.max(amount, syms.length);
+    const lines = textLow.split(/\r?\n/);
+    for (const ln of lines) {
+      if (/\bsacrifice\b/.test(ln) && !/\btreasure\b/.test(ln)) continue;
+      if (!isLand && !/\{t\}/.test(ln)) continue;
+      const addBlocks = ln.match(/add\s+(?:\{[wubrgc]\}\s*(?:or\s+)?)+/g) || [];
+      for (const blk of addBlocks) {
+        const syms = (blk.match(/\{([wubrgc])\}/gi) || []).map((s) =>
+          s.replace(/[{}]/g, '').toUpperCase()
+        );
+        if (!blk.includes(' or ') && syms.length > 1) {
+          amount = Math.max(amount, syms.length);
+        }
+        syms.forEach((s) => colors.add(s));
       }
-      syms.forEach((s) => colors.add(s));
     }
   }
 
@@ -213,7 +221,7 @@ export function evaluateManaPayment({
   // Collect usable untapped mana sources (creatures need no summoning sickness unless haste)
   const sources = [];
   for (const item of battlefield) {
-    if (item.tapped) continue;
+    if (item.tapped || item.phasedOut) continue;
     const card = getCard(item.name);
     const isCreature = (card.typeLine || '').toLowerCase().includes('creature') || card.superType === 'Creature';
     const hasHaste = (card.oracleText || '').toLowerCase().includes('haste');
@@ -354,6 +362,11 @@ export function evaluateManaPayment({
 
   // Generic mana
   let genericLeft = req.generic;
+  // Spend flexible any-color surplus first (e.g., Gilded Lotus leftover for {2}{U})
+  while (genericLeft > 0 && anyLeft > 0) {
+    anyLeft -= 1;
+    genericLeft -= 1;
+  }
   // Use floating pool first (prefer colorless, then colored)
   const genericPoolOrder = ['C', 'W', 'U', 'B', 'R', 'G'];
   for (const col of genericPoolOrder) {
@@ -378,8 +391,12 @@ export function evaluateManaPayment({
     if (pick.amount >= genericLeft) {
       const leftover = pick.amount - genericLeft;
       if (leftover > 0) {
-        const extraColor = pick.colors[0] || 'C';
-        poolLeft[extraColor] = (poolLeft[extraColor] || 0) + leftover;
+        if (pick.isAnyColor) {
+          anyLeft += leftover;
+        } else {
+          const extraColor = pick.colors.find((c) => COLOR_KEYS.includes(c)) || 'C';
+          poolLeft[extraColor] = (poolLeft[extraColor] || 0) + leftover;
+        }
       }
       genericLeft = 0;
     } else {
@@ -387,6 +404,10 @@ export function evaluateManaPayment({
     }
   }
 
+  // Preserve any unspent any-color surplus into colorless pool slot for downstream display
+  if (anyLeft > 0) {
+    poolLeft.C = (poolLeft.C || 0) + anyLeft;
+  }
   while (genericLeft > 0 && treasuresUsed < treasureCount) {
     treasuresUsed += 1;
     genericLeft -= 1;
