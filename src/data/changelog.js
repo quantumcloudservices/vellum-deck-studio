@@ -1,9 +1,30 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 
 export const CHANGELOG = [
+  {
+    version: '1.8.1',
+    date: 'Dec 26, 2026',
+    title: 'Exact-Print & Foil/Etched Preservation Across Deck Imports',
+    summary:
+      'Fixed deck TXT/CSV/XLSX imports and rendering so every exact set, collector number, Foil (*F*), and Etched (*E*) treatment from Moxfield persists independently per deck and across cloud refreshes.',
+    changes: [
+      {
+        type: 'fixed',
+        text: 'Per-Deck Exact Print Caching: Stored imported prints under per-print keys (name::SET#CN) and added hydrateExactPrintsFromScryfall so two decks with different prints of the same card (e.g. Sol Ring BLC vs CMM) display their own artwork, collector numbers, and prices on every device.',
+      },
+      {
+        type: 'fixed',
+        text: 'Lossless Moxfield TXT & Treatment Parsing: Preserved exact finish (nonfoil, foil via *F*, etched via *E*), collector suffixes (like PLST AKH-4 or promo stars/letters), and inline category tags in both importExport.js and parseDecklistText/formatDecklistText.',
+      },
+      {
+        type: 'fixed',
+        text: 'Distinct Multi-Print Deck Entries: Stopped merging deck cards by name+board alone—multiple arts or finishes of the same card (such as different basic lands) now stay separate inside decks, with SET #CN and Foil/Etched badges shown in Deck grid & list views.',
+      },
+    ],
+  },
   {
     version: '1.8.0',
     date: 'Dec 26, 2026',

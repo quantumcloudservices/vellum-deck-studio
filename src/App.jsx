@@ -35,7 +35,9 @@ import {
   downloadTextFile,
   fetchCardPrintBySet,
   getPrintTreatmentLabel,
+  getPrintVariantKey,
   hydrateCardsFromScryfall,
+  hydrateExactPrintsFromScryfall,
   loadLastPricesSyncedAt,
   loadScryfallCache,
   PRICE_REFRESH_TTL_MS,
@@ -1167,13 +1169,22 @@ export default function App() {
     ]),
   ].filter(Boolean);
 
+  const exactPrintEntriesRef = React.useRef([]);
+  exactPrintEntriesRef.current = [
+    ...collection.filter((e) => e.set && e.collectorNumber),
+    ...decks.flatMap((d) => (d.cards || []).filter((c) => c.set && c.collectorNumber)),
+  ];
+
   const runDailyPriceRefresh = useCallback(async ({ force = false, quiet = true } = {}) => {
     setSyncState('syncing');
-    const updated = await hydrateCardsFromScryfall(
+    const baseUpdated = await hydrateCardsFromScryfall(
       allCardNamesRef.current,
       scryfallCacheRef.current,
       { force, printPrefs: printPrefsRef.current }
     );
+    const updated = exactPrintEntriesRef.current.length > 0
+      ? await hydrateExactPrintsFromScryfall(exactPrintEntriesRef.current, baseUpdated, { force })
+      : baseUpdated;
     setScryfallCache(updated);
     const anyArt = Object.values(updated).some((v) => v?.imageNormal);
     setSyncState(anyArt ? 'ready' : 'offline');
@@ -1212,9 +1223,13 @@ export default function App() {
   }, [syncState, pricesUpdatedAt]);
 
   const getCard = useCallback(
-    (name) => {
+    (name, printHint = null) => {
       const seed = seedMap[name] || customCatalog[name] || {};
-      const live = scryfallCache[name] || {};
+      const hintSet = printHint?.set || '';
+      const hintCn = printHint?.collectorNumber || '';
+      const vKey = hintSet && hintCn ? getPrintVariantKey(name, hintSet, hintCn) : '';
+      const liveVariant = vKey ? (scryfallCache[vKey] || customCatalog[vKey] || null) : null;
+      const live = liveVariant || scryfallCache[name] || {};
       return {
         name,
         manaCost: live.manaCost ?? seed.manaCost ?? '',
@@ -1224,9 +1239,9 @@ export default function App() {
         typeLine: live.typeLine ?? seed.typeLine ?? 'Card',
         superType: live.superType ?? seed.superType ?? 'Other',
         rarity: live.rarity ?? seed.rarity ?? 'common',
-        set: live.set ?? seed.set ?? 'MTG',
+        set: live.set ?? (hintSet || seed.set || 'MTG'),
         setName: live.setName ?? seed.setName ?? '',
-        collectorNumber: live.collectorNumber ?? seed.collectorNumber ?? '',
+        collectorNumber: live.collectorNumber ?? (hintCn || seed.collectorNumber || ''),
         oracleText: live.oracleText ?? seed.oracleText ?? '',
         power: live.power ?? seed.power ?? null,
         toughness: live.toughness ?? seed.toughness ?? null,
@@ -1302,12 +1317,22 @@ export default function App() {
     if (!cards?.length) return;
     setCustomCatalog((prev) => {
       const next = { ...prev };
-      for (const c of cards) next[c.name] = c;
+      for (const c of cards) {
+        if (!c?.name) continue;
+        next[c.name] = c;
+        const vKey = getPrintVariantKey(c.name, c.set, c.collectorNumber);
+        if (vKey) next[vKey] = c;
+      }
       return next;
     });
     setScryfallCache((prev) => {
       const next = { ...prev };
-      for (const c of cards) next[c.name] = c;
+      for (const c of cards) {
+        if (!c?.name) continue;
+        next[c.name] = c;
+        const vKey = getPrintVariantKey(c.name, c.set, c.collectorNumber);
+        if (vKey) next[vKey] = c;
+      }
       return next;
     });
   }, []);
@@ -1397,20 +1422,20 @@ export default function App() {
         const next = [...prev];
         for (const e of entries) {
           const qty = Math.max(1, e.qty || 1);
-          const foil = Boolean(e.foil);
+          const finish = e.finish || (e.foil ? 'foil' : 'nonfoil');
+          const foil = finish !== 'nonfoil';
           const condition = e.condition || 'NM';
           const binder = e.binder || binders[0]?.name || 'Staples';
-          const setCode = e.set || '';
+          const setCode = e.set ? String(e.set).toUpperCase() : '';
           const collectorNumber = e.collectorNumber ? String(e.collectorNumber) : '';
-          const finish = e.finish || (foil ? 'foil' : 'nonfoil');
           const treatment = e.treatment || '';
           const idx = next.findIndex(
             (x) =>
               x.name.toLowerCase() === e.name.toLowerCase() &&
-              Boolean(x.foil) === foil &&
+              (x.finish || (x.foil ? 'foil' : 'nonfoil')) === finish &&
               x.condition === condition &&
               (x.binder || '').toLowerCase() === binder.toLowerCase() &&
-              (!setCode || !x.set || (x.set === setCode && String(x.collectorNumber || '') === collectorNumber))
+              (!setCode || !x.set || (String(x.set).toUpperCase() === setCode && String(x.collectorNumber || '') === collectorNumber))
           );
           if (idx >= 0) {
             next[idx] = {
@@ -1447,27 +1472,83 @@ export default function App() {
       if (!entries?.length) return;
       const total = entries.reduce((s, e) => s + (e.qty || 1), 0);
 
+      // Persist every imported exact print variant under its own cache key so different decks
+      // never overwrite each other's Moxfield artwork, prices, or store links!
+      const variantCards = [];
+      const prefsAdditions = {};
+      for (const e of entries) {
+        const setCode = e.set ? String(e.set).toUpperCase() : '';
+        const cn = e.collectorNumber ? String(e.collectorNumber) : '';
+        const cardObj = e._card || updatedCache?.[e.name] || null;
+        if (cardObj?.imageNormal) variantCards.push(cardObj);
+        if (setCode && cn && !prefsAdditions[e.name]) {
+          prefsAdditions[e.name] = { set: setCode.toLowerCase(), collectorNumber: cn };
+        }
+      }
+      if (variantCards.length) {
+        setScryfallCache((prev) => {
+          const next = { ...prev };
+          for (const c of variantCards) {
+            const vKey = getPrintVariantKey(c.name, c.set, c.collectorNumber);
+            if (vKey) next[vKey] = c;
+            if (!next[c.name]?.imageNormal) next[c.name] = c;
+          }
+          return next;
+        });
+        setCustomCatalog((prev) => {
+          const next = { ...prev };
+          for (const c of variantCards) {
+            const vKey = getPrintVariantKey(c.name, c.set, c.collectorNumber);
+            if (vKey) next[vKey] = c;
+            if (!next[c.name]) next[c.name] = c;
+          }
+          return next;
+        });
+      }
+      if (Object.keys(prefsAdditions).length) {
+        setPrintPrefs((prev) => {
+          const next = { ...prev };
+          for (const [k, v] of Object.entries(prefsAdditions)) {
+            if (!next[k]) next[k] = v;
+          }
+          return next;
+        });
+      }
+
+      const normalizeDeckCard = (e) => {
+        const finish = e.finish || (e.foil ? 'foil' : 'nonfoil');
+        const foil = finish !== 'nonfoil';
+        const setCode = e.set ? String(e.set).toUpperCase() : '';
+        const cn = e.collectorNumber ? String(e.collectorNumber) : '';
+        return {
+          name: e.name,
+          qty: Math.max(1, e.qty || 1),
+          board: e.board || 'main',
+          proxy: Boolean(e.proxy),
+          ...(setCode ? { set: setCode, collectorNumber: cn } : {}),
+          ...(foil ? { foil: true, finish } : { finish: 'nonfoil' }),
+        };
+      };
+
       if (mode === 'existing' && targetDeckId) {
         setDecks((prev) =>
           prev.map((d) => {
             if (d.id !== targetDeckId) return d;
             const nextCards = [...d.cards];
             for (const e of entries) {
-              const board = e.board || 'main';
+              const incoming = normalizeDeckCard(e);
               const idx = nextCards.findIndex(
-                (c) => c.name.toLowerCase() === e.name.toLowerCase() && c.board === board
+                (c) =>
+                  c.name.toLowerCase() === incoming.name.toLowerCase() &&
+                  c.board === incoming.board &&
+                  String(c.set || '').toUpperCase() === String(incoming.set || '').toUpperCase() &&
+                  String(c.collectorNumber || '') === String(incoming.collectorNumber || '') &&
+                  (c.finish || (c.foil ? 'foil' : 'nonfoil')) === incoming.finish
               );
               if (idx >= 0) {
-                nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + (e.qty || 1) };
+                nextCards[idx] = { ...nextCards[idx], qty: nextCards[idx].qty + incoming.qty };
               } else {
-                nextCards.push({
-                  name: e.name,
-                  qty: Math.max(1, e.qty || 1),
-                  board,
-                  proxy: Boolean(e.proxy),
-                  ...(e.set ? { set: e.set, collectorNumber: e.collectorNumber ? String(e.collectorNumber) : '' } : {}),
-                  ...(e.foil ? { foil: true } : {}),
-                });
+                nextCards.push(incoming);
               }
             }
             return {
@@ -1501,14 +1582,7 @@ export default function App() {
         coverCard: cmdr || entries[0]?.name || null,
         colors: colorSet.size ? [...colorSet] : ['C'],
         updatedAt: new Date().toISOString().slice(0, 10),
-        cards: entries.map((e) => ({
-          name: e.name,
-          qty: Math.max(1, e.qty || 1),
-          board: e.board || 'main',
-          proxy: Boolean(e.proxy),
-          ...(e.set ? { set: e.set, collectorNumber: e.collectorNumber ? String(e.collectorNumber) : '' } : {}),
-          ...(e.foil ? { foil: true } : {}),
-        })),
+        cards: entries.map(normalizeDeckCard),
       };
       setDecks((prev) => [newDeck, ...prev]);
       setActiveDeckId(newDeck.id);

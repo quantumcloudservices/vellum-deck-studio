@@ -470,10 +470,12 @@ const ANY_NUMBER_CARDS = new Set([
     const issues = [];
 
     for (const entry of activeDeck.cards) {
-      const card = getCard(entry.name);
+      const card = getCard(entry.name, entry);
       const ownedQty = ownedMap[entry.name] || 0;
       const have = Math.min(ownedQty, entry.qty);
       const miss = Math.max(0, entry.qty - ownedQty);
+      const isFoil = Boolean(entry.foil || entry.finish === 'foil' || entry.finish === 'etched');
+      const unitUsd = isFoil ? (card.usdFoil ?? card.usd ?? 0) : (card.usd || 0);
 
       if (entry.board === 'sideboard') {
         sideCount += entry.qty;
@@ -492,9 +494,9 @@ const ANY_NUMBER_CARDS = new Set([
       ownedMain += have;
       if (!entry.proxy) {
         missingMain += miss;
-        missingCost += (card.usd || 0) * miss;
+        missingCost += unitUsd * miss;
       }
-      totalValue += (card.usd || 0) * entry.qty;
+      totalValue += unitUsd * entry.qty;
 
       const st = card.superType || 'Other';
       typeCounts[st] = (typeCounts[st] || 0) + entry.qty;
@@ -604,7 +606,7 @@ const ANY_NUMBER_CARDS = new Set([
     if (!activeDeck) return [];
     const filtered = activeDeck.cards.filter((entry) => {
       if (mvFilter === null) return true;
-      const card = getCard(entry.name);
+      const card = getCard(entry.name, entry);
       if (card.superType === 'Land') return false;
       const mv = Math.min(7, Math.floor(card.cmc || 0));
       return mv === mvFilter;
@@ -617,7 +619,7 @@ const ANY_NUMBER_CARDS = new Set([
     };
 
     for (const entry of filtered) {
-      const card = getCard(entry.name);
+      const card = getCard(entry.name, entry);
       if (entry.board === 'sideboard') {
         put('Sideboard', { entry, card });
         continue;
@@ -744,16 +746,19 @@ const ANY_NUMBER_CARDS = new Set([
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           {visibleDecks.map((deck) => {
-            const cover = getCard(deck.coverCard || deck.commander || deck.cards[0]?.name);
+            const coverName = deck.coverCard || deck.commander || deck.cards[0]?.name;
+            const coverEntry = deck.cards.find((c) => c.name === coverName) || null;
+            const cover = getCard(coverName, coverEntry);
             let req = 0;
             let own = 0;
             let val = 0;
             for (const c of deck.cards) {
               if (c.board === 'sideboard') continue;
-              const cd = getCard(c.name);
+              const cd = getCard(c.name, c);
+              const isFoil = Boolean(c.foil || c.finish === 'foil' || c.finish === 'etched');
               req += c.qty;
               own += Math.min(ownedMap[c.name] || 0, c.qty);
-              val += (cd.usd || 0) * c.qty;
+              val += (isFoil ? (cd.usdFoil ?? cd.usd ?? 0) : (cd.usd || 0)) * c.qty;
             }
             const pct = req > 0 ? Math.round((own / req) * 100) : 0;
             const rule = FORMAT_RULES[deck.format] || FORMAT_RULES.Commander;
@@ -847,7 +852,9 @@ const ANY_NUMBER_CARDS = new Set([
   }
 
   // --- INTERACTIVE DECKBUILDER STUDIO ---
-  const cover = getCard(activeDeck.coverCard || activeDeck.commander || activeDeck.cards[0]?.name);
+  const activeCoverName = activeDeck.coverCard || activeDeck.commander || activeDeck.cards[0]?.name;
+  const activeCoverEntry = activeDeck.cards.find((c) => c.name === activeCoverName) || null;
+  const cover = getCard(activeCoverName, activeCoverEntry);
   const {
     rule,
     mainCount,
@@ -1332,11 +1339,11 @@ const ANY_NUMBER_CARDS = new Set([
                   const have = ownedMap[entry.name] || 0;
                   const missing = Math.max(0, entry.qty - have);
                   return (
-                    <div key={`${entry.board}-${entry.name}`} className="group flex flex-col">
+                    <div key={`${entry.board}-${entry.name}-${entry.set || ''}-${entry.collectorNumber || ''}-${entry.finish || (entry.foil ? 'foil' : 'nonfoil')}`} className="group flex flex-col">
                       <div
                         onClick={() => onInspectCard(entry.name)}
                         onMouseEnter={(e) =>
-                          setHoverPreview({ card, name: entry.name, x: e.clientX, y: e.clientY })
+                          setHoverPreview({ card, name: entry.name, foil: Boolean(entry.foil || entry.finish === 'foil' || entry.finish === 'etched'), x: e.clientX, y: e.clientY })
                         }
                         onMouseMove={(e) =>
                           setHoverPreview((p) => (p ? { ...p, x: e.clientX, y: e.clientY } : null))
@@ -1345,7 +1352,7 @@ const ANY_NUMBER_CARDS = new Set([
                         className="relative aspect-[63/88] bg-transparent cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
                         style={{ borderRadius: '4.8% / 3.45%' }}
                       >
-                        <CardArtwork card={card} className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
+                        <CardArtwork card={card} foil={Boolean(entry.foil || entry.finish === 'foil' || entry.finish === 'etched')} className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
 
                         {/* Delete card button (top-right, above hover preview) */}
                         {!isSharedView && (
@@ -1400,11 +1407,21 @@ const ANY_NUMBER_CARDS = new Set([
                         <div className="flex items-center justify-between gap-2 text-[12px]">
                           <span className="truncate font-medium text-[var(--ink)]">{entry.name}</span>
                           <span className="font-mono-num text-[11px] text-[var(--ink-muted)] shrink-0">
-                            {formatUSD(card.usd || 0)}
+                            {formatUSD((entry.foil || entry.finish === 'foil' || entry.finish === 'etched') ? (card.usdFoil ?? card.usd ?? 0) : (card.usd || 0))}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 font-mono-num text-[10.5px]">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
                           <span className="text-[var(--ink-secondary)] font-medium">{entry.qty}×</span>
+                          {entry.set && (
+                            <span className="px-1 py-0.5 rounded bg-[var(--surface-subtle)] text-[var(--ink-secondary)] text-[9.5px]">
+                              {entry.set}{entry.collectorNumber ? ` #${entry.collectorNumber}` : ''}
+                            </span>
+                          )}
+                          {(entry.finish === 'etched' || entry.finish === 'foil' || entry.foil) && (
+                            <span className="px-1 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] text-[9px] uppercase font-medium">
+                              {entry.finish === 'etched' ? 'Etched' : 'Foil'}
+                            </span>
+                          )}
                           {entry.proxy ? (
                             <span className="px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium">
                               Proxy
@@ -1456,7 +1473,7 @@ const ANY_NUMBER_CARDS = new Set([
                   const missing = Math.max(0, entry.qty - have);
                   return (
                     <div
-                      key={`${entry.board}-${entry.name}`}
+                      key={`${entry.board}-${entry.name}-${entry.set || ''}-${entry.collectorNumber || ''}-${entry.finish || (entry.foil ? 'foil' : 'nonfoil')}`}
                       className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-[var(--surface-subtle)]/50 transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1489,6 +1506,16 @@ const ANY_NUMBER_CARDS = new Set([
                         >
                           {entry.name}
                         </button>
+                        {entry.set && (
+                          <span className="hidden sm:inline font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] text-[var(--ink-secondary)] shrink-0">
+                            {entry.set}{entry.collectorNumber ? ` #${entry.collectorNumber}` : ''}
+                          </span>
+                        )}
+                        {(entry.finish === 'etched' || entry.finish === 'foil' || entry.foil) && (
+                          <span className="font-mono-num text-[9px] uppercase px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium shrink-0">
+                            {entry.finish === 'etched' ? 'Etched' : 'Foil'}
+                          </span>
+                        )}
                         {entry.proxy ? (
                           <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium shrink-0">
                             Proxy
@@ -1502,7 +1529,7 @@ const ANY_NUMBER_CARDS = new Set([
                       <div className="flex items-center gap-2.5 shrink-0">
                         <ManaCost cost={card.manaCost} size="xs" />
                         <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)] w-14 text-right">
-                          {formatUSD((card.usd || 0) * entry.qty)}
+                          {formatUSD(((entry.foil || entry.finish === 'foil' || entry.finish === 'etched') ? (card.usdFoil ?? card.usd ?? 0) : (card.usd || 0)) * entry.qty)}
                         </span>
                         {!isSharedView && entry.board !== 'commander' && (
                           <button

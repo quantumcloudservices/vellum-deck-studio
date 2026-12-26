@@ -89,11 +89,12 @@ export function normalizeCondition(value, fallback = 'NM') {
   return CONDITION_MAP[key] || fallback;
 }
 
-export function normalizeFoil(value) {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value > 0;
+export function normalizeFinish(value) {
+  if (typeof value === 'boolean') return value ? 'foil' : 'nonfoil';
+  if (typeof value === 'number') return value > 0 ? 'foil' : 'nonfoil';
   const key = String(value ?? '').trim().toLowerCase();
-  if (!key) return false;
+  if (!key) return 'nonfoil';
+  if (key === '*e*' || key === 'e' || key.includes('etched')) return 'etched';
   if (
     key === 'true' ||
     key === '1' ||
@@ -101,12 +102,15 @@ export function normalizeFoil(value) {
     key === 'y' ||
     key === 'f' ||
     key === '*f*' ||
-    key.includes('etched') ||
     (key.includes('foil') && !key.includes('non') && !key.includes('not'))
   ) {
-    return true;
+    return 'foil';
   }
-  return false;
+  return 'nonfoil';
+}
+
+export function normalizeFoil(value) {
+  return normalizeFinish(value) !== 'nonfoil';
 }
 
 export function normalizeBoard(value) {
@@ -142,15 +146,16 @@ function mergeNormalizedEntries(entries, target = 'collection') {
 
   for (const e of entries) {
     if (!e.name) continue;
+    const finish = e.finish || (e.foil ? 'foil' : 'nonfoil');
     const key =
       target === 'deck'
-        ? `${e.name.toLowerCase()}|${e.board}`
-        : `${e.name.toLowerCase()}|${e.foil ? 1 : 0}|${e.condition}|${(e.binder || '').toLowerCase()}|${(e.set || '').toLowerCase()}|${(e.collectorNumber || '').toLowerCase()}`;
+        ? `${e.name.toLowerCase()}|${e.board}|${(e.set || '').toLowerCase()}|${(e.collectorNumber || '').toLowerCase()}|${finish}`
+        : `${e.name.toLowerCase()}|${finish}|${e.condition}|${(e.binder || '').toLowerCase()}|${(e.set || '').toLowerCase()}|${(e.collectorNumber || '').toLowerCase()}`;
     if (index.has(key)) {
       merged[index.get(key)].qty += e.qty;
     } else {
       index.set(key, merged.length);
-      merged.push({ ...e });
+      merged.push({ ...e, finish, foil: finish !== 'nonfoil' });
     }
   }
 
@@ -200,23 +205,26 @@ export function parsePlainTextLines(rawText = '', defaults = {}) {
     if (currentBoard === 'skip') continue;
 
     // Strip inline Moxfield/Archidekt category tags like "[Removal]" or "#Ramp"
-    let working = line.replace(/\s+#[A-Za-z][A-Za-z0-9_-]*$/g, '').trim();
+    let working = line.replace(/\s+#[A-Za-z][A-Za-z0-9_ -]*$/g, '').trim();
 
-    // Check trailing foil markers: *F*, *E*, [Foil], (Foil)
-    let isFoil = false;
-    if (/\s+(?:\*f\*|\*e\*|\[foil\]|\(foil\)|\[etched\])$/i.test(working)) {
-      isFoil = true;
-      working = working.replace(/\s+(?:\*f\*|\*e\*|\[foil\]|\(foil\)|\[etched\])$/i, '').trim();
+    // Check trailing foil / etched markers: *F*, *E*, [Foil], (Foil), [Etched], (Etched)
+    let finish = 'nonfoil';
+    const finishMatch = working.match(/\s+(\*f\*|\*e\*|\[foil\]|\(foil\)|\[etched\]|\(etched\))$/i);
+    if (finishMatch) {
+      finish = /etched|\*e\*/i.test(finishMatch[1]) ? 'etched' : 'foil';
+      working = working.slice(0, finishMatch.index).trim();
     }
+    const isFoil = finish !== 'nonfoil';
 
     // Support formats:
     //   "4 Lightning Bolt"
-    //   "1x Sol Ring (CMM) 410"
+    //   "1x Sol Ring (CMM) 410 *F*"
+    //   "1 Approach of the Second Sun (PLST) AKH-4"
     //   "2 Brainstorm [MH2] #57"
-    //   "1 Rhystic Study (WOT) 62"
+    //   "1 Rhystic Study (WOT) 25 *E*"
     //   "Lightning Bolt" (single line card name fallback)
     const m = working.match(
-      /^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+#?([A-Za-z0-9★-]+))?)?$/
+      /^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+#?([A-Za-z0-9★†-]+))?)?$/
     );
 
     if (m) {
@@ -231,6 +239,7 @@ export function parsePlainTextLines(rawText = '', defaults = {}) {
         set,
         collectorNumber,
         foil: isFoil,
+        finish,
         condition: defaultCondition,
         binder: defaultBinder,
         board: target === 'deck' ? currentBoard : 'main',
@@ -243,6 +252,7 @@ export function parsePlainTextLines(rawText = '', defaults = {}) {
         set: '',
         collectorNumber: '',
         foil: isFoil,
+        finish,
         condition: defaultCondition,
         binder: defaultBinder,
         board: target === 'deck' ? currentBoard : 'main',
@@ -298,7 +308,8 @@ export function parseRowObjects(rows = [], defaults = {}, formatDetected = 'CSV'
     const collectorNumber = colMap.collectorNumber
       ? String(row[colMap.collectorNumber] ?? '').trim()
       : '';
-    const foil = colMap.foil ? normalizeFoil(row[colMap.foil]) : false;
+    const finish = colMap.foil ? normalizeFinish(row[colMap.foil]) : 'nonfoil';
+    const foil = finish !== 'nonfoil';
     const condition = colMap.condition
       ? normalizeCondition(row[colMap.condition], defaultCondition)
       : defaultCondition;
@@ -313,6 +324,7 @@ export function parseRowObjects(rows = [], defaults = {}, formatDetected = 'CSV'
       set,
       collectorNumber,
       foil,
+      finish,
       condition,
       binder,
       board: target === 'deck' ? board : 'main',
@@ -728,8 +740,10 @@ function buildDeckRows(deck, getCard) {
     (a, b) => (order[a.board] ?? 1) - (order[b.board] ?? 1) || a.name.localeCompare(b.name)
   );
   return sorted.map((c) => {
-    const card = getCard(c.name);
-    const unit = Number(card.usd || 0);
+    const card = getCard(c.name, c);
+    const finish = c.finish || (c.foil ? 'foil' : 'nonfoil');
+    const isFoil = finish !== 'nonfoil';
+    const unit = Number(isFoil ? (card.usdFoil ?? card.usd ?? 0) : (card.usd || 0));
     const boardLabel =
       c.board === 'commander' ? 'Commander' : c.board === 'sideboard' ? 'Sideboard' : 'Main';
     return {
@@ -738,6 +752,7 @@ function buildDeckRows(deck, getCard) {
       Name: c.name,
       Set: c.set || card.set || '',
       'Collector Number': c.collectorNumber || card.collectorNumber || '',
+      Finish: finish === 'etched' ? 'Etched' : finish === 'foil' ? 'Foil' : 'Non-Foil',
       'Mana Cost': card.manaCost || '',
       Type: card.typeLine || '',
       Rarity: card.rarity || '',

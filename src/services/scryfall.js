@@ -199,6 +199,14 @@ export function hypergeometricAtLeast(N, K, n, k = 1) {
   return Math.max(0, Math.min(1, p));
 }
 
+export function getPrintVariantKey(name = '', set = '', collectorNumber = '') {
+  const n = String(name || '').trim().toLowerCase();
+  const s = String(set || '').trim().toUpperCase();
+  const cn = String(collectorNumber || '').trim();
+  if (!n || !s || !cn) return '';
+  return `${n}::${s}#${cn}`;
+}
+
 // Parse pasted Arena / MTGO / Moxfield / Archidekt decklist text
 export function parseDecklistText(rawText = '') {
   const lines = rawText.split(/\r?\n/);
@@ -215,15 +223,44 @@ export function parseDecklistText(rawText = '') {
     if (low === 'maybeboard' || low === 'maybeboard:' || low === 'considering' || low === 'considering:') { currentBoard = 'skip'; continue; }
     if (currentBoard === 'skip') continue;
 
-    // Supports: "4 Lightning Bolt", "1x Sol Ring (CMM) 410", "2 Brainstorm [MH2]"
-    const m = line.match(/^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+\d+[a-z★]?)?)?(?:\s+\*F\*)?$/i);
+    // Strip inline category tags like "#Ramp" or "#Card Draw"
+    let working = line.replace(/\s+#[A-Za-z][A-Za-z0-9_ -]*$/g, '').trim();
+    let finish = 'nonfoil';
+    const finishMatch = working.match(/\s+(\*e\*|\[etched\]|\(etched\)|\*f\*|\[foil\]|\(foil\))$/i);
+    if (finishMatch) {
+      finish = /e/i.test(finishMatch[1]) && /etched|\*e\*/i.test(finishMatch[1]) ? 'etched' : 'foil';
+      working = working.slice(0, finishMatch.index).trim();
+    }
+
+    // Supports: "4 Lightning Bolt", "1x Sol Ring (CMM) 410 *F*", "1 Approach (PLST) AKH-4", "2 Brainstorm [MH2]"
+    const m = working.match(/^(\d+)x?\s+(.+?)(?:\s+[\[(]([A-Za-z0-9]+)[\])](?:\s+#?([A-Za-z0-9★†-]+))?)?$/i);
     if (!m) continue;
     const qty = Math.max(1, parseInt(m[1], 10) || 1);
-    const name = m[2].replace(/\s+\*F\*\s*$/i, '').trim();
+    const name = m[2].trim();
+    const set = (m[3] || '').toUpperCase();
+    const collectorNumber = (m[4] || '').trim();
+    const foil = finish !== 'nonfoil';
     if (!name) continue;
-    const existing = parsed.find((x) => x.name.toLowerCase() === name.toLowerCase() && x.board === currentBoard);
+    const existing = parsed.find(
+      (x) =>
+        x.name.toLowerCase() === name.toLowerCase() &&
+        x.board === currentBoard &&
+        (x.set || '') === set &&
+        String(x.collectorNumber || '') === collectorNumber &&
+        (x.finish || 'nonfoil') === finish
+    );
     if (existing) existing.qty += qty;
-    else parsed.push({ name, qty, board: currentBoard, proxy: false });
+    else {
+      parsed.push({
+        name,
+        qty,
+        board: currentBoard,
+        proxy: false,
+        ...(set ? { set, collectorNumber } : {}),
+        foil,
+        finish,
+      });
+    }
   }
   return parsed;
 }
@@ -344,6 +381,74 @@ export async function hydrateCardsFromScryfall(
   if (updatedAny) {
     saveScryfallCache(cache);
     saveLastPricesSyncedAt(Date.now());
+  }
+  return cache;
+}
+
+/**
+ * Hydrate exact { set, collector_number } print variants (for decks/collection entries
+ * that carry specific Moxfield printings) into per-print cache keys so Deck A and Deck B
+ * can simultaneously render different artworks/prices for the same card name.
+ */
+export async function hydrateExactPrintsFromScryfall(entries = [], existingCache = {}, { force = false } = {}) {
+  const cache = { ...existingCache };
+  const now = Date.now();
+  const pending = [];
+  const seen = new Set();
+
+  for (const e of entries) {
+    if (!e?.name || !e?.set || !e?.collectorNumber) continue;
+    const vKey = getPrintVariantKey(e.name, e.set, e.collectorNumber);
+    if (!vKey || seen.has(vKey)) continue;
+    seen.add(vKey);
+    const cached = cache[vKey];
+    if (!force && cached?.imageNormal && cached._ts && now - cached._ts < PRICE_REFRESH_TTL_MS) {
+      continue;
+    }
+    pending.push({
+      name: e.name,
+      set: String(e.set).toLowerCase(),
+      collector_number: String(e.collectorNumber),
+      vKey,
+    });
+  }
+
+  if (pending.length === 0) return cache;
+
+  let updatedAny = false;
+  for (let i = 0; i < pending.length; i += 70) {
+    const chunk = pending.slice(i, i + 70);
+    try {
+      const res = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifiers: chunk.map(({ set, collector_number }) => ({ set, collector_number })),
+        }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const card of json.data || []) {
+        const normalized = normalizeScryfallCard(card);
+        const exactKey = getPrintVariantKey(card.name, card.set, card.collector_number);
+        if (exactKey) cache[exactKey] = normalized;
+        if (card.name.includes(' // ')) {
+          const front = card.name.split(' // ')[0];
+          const frontKey = getPrintVariantKey(front, card.set, card.collector_number);
+          if (frontKey) cache[frontKey] = { ...normalized, name: front };
+        }
+        if (!cache[card.name]?.imageNormal) {
+          cache[card.name] = normalized;
+        }
+        updatedAny = true;
+      }
+    } catch {
+      // Offline or blocked — keep existing cache
+    }
+  }
+
+  if (updatedAny) {
+    saveScryfallCache(cache);
   }
   return cache;
 }
@@ -594,21 +699,28 @@ export function exportCollectionCSV(entries, getCard) {
 }
 
 export function formatDecklistText(deck) {
+  const formatLine = (c) => {
+    const setPart = c.set ? ` (${String(c.set).toUpperCase()})` : '';
+    const cnPart = c.set && c.collectorNumber ? ` ${c.collectorNumber}` : '';
+    const finish = c.finish || (c.foil ? 'foil' : 'nonfoil');
+    const finishPart = finish === 'etched' ? ' *E*' : finish === 'foil' ? ' *F*' : '';
+    return `${c.qty} ${c.name}${setPart}${cnPart}${finishPart}`;
+  };
   const lines = [];
   const cmdr = deck.cards.filter((c) => c.board === 'commander');
   const main = deck.cards.filter((c) => c.board === 'main');
   const side = deck.cards.filter((c) => c.board === 'sideboard');
   if (cmdr.length) {
     lines.push('Commander');
-    cmdr.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+    cmdr.forEach((c) => lines.push(formatLine(c)));
     lines.push('');
   }
   lines.push('Deck');
-  main.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+  main.forEach((c) => lines.push(formatLine(c)));
   if (side.length) {
     lines.push('');
     lines.push('Sideboard');
-    side.forEach((c) => lines.push(`${c.qty} ${c.name}`));
+    side.forEach((c) => lines.push(formatLine(c)));
   }
   return lines.join('\n');
 }
