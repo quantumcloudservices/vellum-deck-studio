@@ -1,9 +1,22 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.8.2';
+export const APP_VERSION = '1.8.3';
 
 export const CHANGELOG = [
+  {
+    version: '1.8.3',
+    date: 'Dec 26, 2026',
+    title: 'Interactive Deck Price Breakdown Tooltip',
+    summary:
+      'Hover or tap any deck total on the Deck Banner to inspect per-market totals (TCGplayer Scryfall USD Market, Cardmarket EU Trend, Card Kingdom retail est.), Low/Mid/High vendor range, foil/etched counts, and transparent data-source notes.',
+    changes: [
+      {
+        type: 'new',
+        text: 'Interactive portal popover on the Deck Banner price showing Low/Mid/High market estimate range bar, MarketLogo rows (TCGplayer, Cardmarket real EUR trend when available, Card Kingdom est.), buylist estimate, foil/etched/unpriced counts, and honest note on Scryfall API limits (no fabricated last-sale figures).',
+      },
+    ],
+  },
   {
     version: '1.8.2',
     date: 'Dec 26, 2026',

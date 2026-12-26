@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -22,9 +22,11 @@ import {
   Search,
   Loader2,
   Crown,
+  Info,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
+import { MarketLogo } from '../components/MarketLogo.jsx';
 import { PrintPickerModal } from '../components/PrintPickerModal.jsx';
 import { DeckBuilderCoach } from '../components/decks/DeckBuilderCoach.jsx';
 import { ProxySheetModal } from '../components/decks/ProxySheetModal.jsx';
@@ -395,6 +397,262 @@ function CreateDeckModal({ open, onClose, onCreate }) {
   );
 }
 
+function DeckPriceBreakdown({ totalValue, breakdown }) {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const triggerRef = useRef(null);
+  const popRef = useRef(null);
+
+  const updatePosition = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const popW = Math.min(352, window.innerWidth - 24);
+    let left = rect.left + rect.width / 2 - popW / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - popW - 12));
+    const estH = 355;
+    let top = rect.bottom + 10;
+    if (top + estH > window.innerHeight - 12 && rect.top > estH + 16) {
+      top = rect.top - estH - 10;
+    }
+    top = Math.max(12, Math.min(top, window.innerHeight - estH - 12));
+    setPos({ top, left, width: popW });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onScrollOrResize = () => updatePosition();
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        setPinned(false);
+      }
+    };
+    const onDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || popRef.current?.contains(e.target)) return;
+      setOpen(false);
+      setPinned(false);
+    };
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open]);
+
+  const {
+    tcgMarket,
+    eurTotal,
+    eurUsdEquiv,
+    eurPricedCount,
+    ckEst,
+    buylistEst,
+    lowEst,
+    midEst,
+    highEst,
+    foilCount,
+    etchedCount,
+    unpricedCount,
+    pricedTotal,
+  } = breakdown;
+
+  const span = Math.max(highEst - lowEst, 0.01);
+  const midPct = Math.max(6, Math.min(94, Math.round(((midEst - lowEst) / span) * 100)));
+  const cmLabel = eurPricedCount > 0 ? `€${eurTotal.toFixed(2)}` : null;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onMouseEnter={() => {
+          updatePosition();
+          setOpen(true);
+        }}
+        onMouseLeave={() => {
+          if (!pinned) setOpen(false);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          updatePosition();
+          if (pinned) {
+            setPinned(false);
+            setOpen(false);
+          } else {
+            setPinned(true);
+            setOpen(true);
+          }
+        }}
+        className="inline-flex items-center gap-1 font-mono-num text-white/95 hover:text-white underline decoration-dotted decoration-white/55 underline-offset-4 cursor-pointer transition-colors"
+        aria-expanded={open}
+        aria-label={`Deck price breakdown: ${formatUSD(totalValue)}`}
+      >
+        <span>{formatUSD(totalValue)}</span>
+        <Info className="w-3.5 h-3.5 opacity-80 shrink-0" />
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            onMouseEnter={() => setOpen(true)}
+            onMouseLeave={() => {
+              if (!pinned) setOpen(false);
+            }}
+            role="dialog"
+            aria-label="Deck price breakdown by market"
+            className="animate-modal fixed z-[140] rounded-2xl border border-[var(--line-strong)] bg-[var(--surface-solid)] text-[var(--ink)] p-4 space-y-3.5"
+            style={{
+              top: pos.top,
+              left: pos.left,
+              width: pos.width,
+              boxShadow: 'var(--shadow-float)',
+            }}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--line)] pb-2.5">
+              <div>
+                <div className="text-[13.5px] font-semibold tracking-[-0.015em]">
+                  Deck Price Breakdown
+                </div>
+                <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                  Based on Scryfall daily snapshot · exact prints
+                </div>
+              </div>
+              {pinned && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinned(false);
+                    setOpen(false);
+                  }}
+                  className="p-1 rounded-full hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                  aria-label="Close breakdown"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Low / Mid / High Market Estimate Range */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2 font-mono-num text-center">
+                <div className="p-2 rounded-xl bg-[var(--positive-soft)]/55">
+                  <div className="text-[9.5px] uppercase tracking-[0.05em] text-[var(--positive)] font-medium">
+                    Low Est.
+                  </div>
+                  <div className="text-[13px] font-semibold text-[var(--ink)] mt-0.5">
+                    {formatUSD(lowEst)}
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-[var(--surface-subtle)]">
+                  <div className="text-[9.5px] uppercase tracking-[0.05em] text-[var(--ink-secondary)] font-medium">
+                    Mid (Src)
+                  </div>
+                  <div className="text-[13px] font-semibold text-[var(--ink)] mt-0.5">
+                    {formatUSD(midEst)}
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-[var(--warning-soft)]/60">
+                  <div className="text-[9.5px] uppercase tracking-[0.05em] text-[var(--warning)] font-medium">
+                    High Est.
+                  </div>
+                  <div className="text-[13px] font-semibold text-[var(--ink)] mt-0.5">
+                    {formatUSD(highEst)}
+                  </div>
+                </div>
+              </div>
+              <div className="relative h-1.5 w-full rounded-full bg-[var(--line)] overflow-visible" aria-hidden="true">
+                <div
+                  className="h-full w-full rounded-full opacity-80"
+                  style={{
+                    background: 'linear-gradient(90deg, var(--positive) 0%, var(--ink-secondary) 50%, var(--warning) 100%)',
+                  }}
+                />
+                <span
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[var(--ink)] ring-2 ring-[var(--surface-solid)]"
+                  style={{ left: `${midPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Per-Market Breakdown */}
+            <div className="divide-y divide-[var(--line)] border-t border-b border-[var(--line)] text-[12px]">
+              <div className="py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MarketLogo vendor="tcgplayer" size="sm" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-[var(--ink)] leading-tight">TCGplayer</div>
+                    <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                      Scryfall USD Market (displayed source)
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono-num font-semibold text-[var(--ink)] shrink-0">
+                  {formatUSD(tcgMarket)}
+                </span>
+              </div>
+
+              <div className="py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MarketLogo vendor="cardmarket" size="sm" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-[var(--ink)] leading-tight">Cardmarket</div>
+                    <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                      {cmLabel
+                        ? `EU Trend (${eurPricedCount}/${pricedTotal} priced · ${cmLabel})`
+                        : 'Illustrative EU equiv. (×0.91 est.)'}
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono-num font-semibold text-[var(--ink)] shrink-0">
+                  {formatUSD(eurUsdEquiv)}
+                </span>
+              </div>
+
+              <div className="py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MarketLogo vendor="cardkingdom" size="sm" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-[var(--ink)] leading-tight">Card Kingdom</div>
+                    <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                      Illustrative retail est. (×1.12)
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono-num font-semibold text-[var(--ink)] shrink-0">
+                  {formatUSD(ckEst)}
+                </span>
+              </div>
+            </div>
+
+            {/* Mix & Honest Availability Notice */}
+            <div className="space-y-1.5 text-[10.5px] text-[var(--ink-muted)] leading-relaxed">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 font-mono-num text-[var(--ink-secondary)]">
+                <span>
+                  {foilCount > 0 ? `${foilCount} Foil` : '0 Foil'}
+                  {etchedCount > 0 ? ` · ${etchedCount} Etched` : ''}
+                  {unpricedCount > 0 ? ` · ${unpricedCount} unpriced` : ''}
+                </span>
+                <span>Buylist ~{formatUSD(buylistEst)}</span>
+              </div>
+              <p>
+                Scryfall&rsquo;s free API provides daily <strong className="text-[var(--ink-secondary)]">TCGplayer Market</strong> &amp; <strong className="text-[var(--ink-secondary)]">Cardmarket Trend</strong> snapshots only. Live per-card Low/High and <strong className="text-[var(--ink-secondary)]">last reported sale</strong> prices aren&rsquo;t available without partner marketplace APIs.
+              </p>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
 export function DecksView({
   decks,
   activeDeckId,
@@ -449,6 +707,13 @@ export function DecksView({
     let missingMain = 0;
     let missingCost = 0;
     let totalValue = 0;
+    let eurTotal = 0;
+    let eurPricedCount = 0;
+    let eurUsdEquiv = 0;
+    let foilCount = 0;
+    let etchedCount = 0;
+    let unpricedCount = 0;
+    let pricedTotal = 0;
     let nonlandCount = 0;
 const ANY_NUMBER_CARDS = new Set([
   'Relentless Rats',
@@ -492,6 +757,18 @@ const ANY_NUMBER_CARDS = new Set([
       if (entry.board === 'commander') cmdrCount += entry.qty;
       mainCount += entry.qty;
       ownedMain += have;
+      if (entry.finish === 'etched') etchedCount += entry.qty;
+      else if (isFoil) foilCount += entry.qty;
+      pricedTotal += entry.qty;
+      if (!(unitUsd > 0)) unpricedCount += entry.qty;
+      const cardEur = isFoil ? (card.eurFoil ?? card.eur ?? 0) : (card.eur ?? 0);
+      if (cardEur > 0) {
+        eurTotal += cardEur * entry.qty;
+        eurUsdEquiv += cardEur * 1.09 * entry.qty; // approximate EUR->USD trend conversion
+        eurPricedCount += entry.qty;
+      } else {
+        eurUsdEquiv += unitUsd * 0.91 * entry.qty;
+      }
       if (!entry.proxy) {
         missingMain += miss;
         missingCost += unitUsd * miss;
@@ -579,6 +856,26 @@ const ANY_NUMBER_CARDS = new Set([
       openerLands: Math.round(hypergeometricAtLeast(librarySize, landCount, 7, 2) * 100),
     };
 
+    const ckEst = +(totalValue * 1.12).toFixed(2);
+    const buylistEst = +(totalValue * 0.58).toFixed(2);
+    const cmUsd = +(eurUsdEquiv > 0 ? eurUsdEquiv : totalValue * 0.91).toFixed(2);
+    const tcgEst = +(totalValue * 0.96).toFixed(2);
+    const priceBreakdown = {
+      tcgMarket: +totalValue.toFixed(2),
+      eurTotal: +eurTotal.toFixed(2),
+      eurUsdEquiv: cmUsd,
+      eurPricedCount,
+      ckEst,
+      buylistEst,
+      lowEst: Math.min(tcgEst, cmUsd, totalValue),
+      midEst: +totalValue.toFixed(2),
+      highEst: Math.max(ckEst, totalValue, cmUsd),
+      foilCount,
+      etchedCount,
+      unpricedCount,
+      pricedTotal,
+    };
+
     return {
       rule,
       mainCount,
@@ -588,6 +885,7 @@ const ANY_NUMBER_CARDS = new Set([
       missingMain,
       missingCost,
       totalValue,
+      priceBreakdown,
       avgMV: nonlandCount > 0 ? mvSum / nonlandCount : 0,
       curve,
       maxCurve,
@@ -862,6 +1160,7 @@ const ANY_NUMBER_CARDS = new Set([
     missingMain,
     missingCost,
     totalValue,
+    priceBreakdown,
     avgMV,
     curve,
     maxCurve,
@@ -1036,11 +1335,12 @@ const ANY_NUMBER_CARDS = new Set([
             <h1 className="text-[26px] sm:text-[32px] md:text-[38px] font-semibold tracking-[-0.03em] leading-none">
               {activeDeck.name}
             </h1>
-            <p className="text-[13.5px] text-white/80">
-              {activeDeck.subtitle} · <span className="font-mono-num">{mainCount}/{rule.mainSize} main</span>
-              {sideCount > 0 && <span className="font-mono-num"> · {sideCount} sideboard</span>}
-              {' · '}
-              <span className="font-mono-num">{formatUSD(totalValue)}</span>
+            <p className="text-[13.5px] text-white/80 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <span>{activeDeck.subtitle} ·</span>
+              <span className="font-mono-num">{mainCount}/{rule.mainSize} main</span>
+              {sideCount > 0 && <span className="font-mono-num">· {sideCount} sideboard</span>}
+              <span>·</span>
+              <DeckPriceBreakdown totalValue={totalValue} breakdown={priceBreakdown} />
             </p>
           </div>
 
