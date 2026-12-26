@@ -2739,6 +2739,10 @@ export default function App() {
                 <button
                   onClick={() => {
                     if (item.id === 'buylist') setBuyListScope('all');
+                    if (item.id === 'decks') {
+                      setActiveDeckId(null);
+                      setSharedDeck(null);
+                    }
                     setView(item.id);
                   }}
                   aria-describedby={`nav-tip-${item.id}`}
@@ -3483,6 +3487,10 @@ export default function App() {
                   <button
                     key={item.id}
                     onClick={() => {
+                      if (item.id === 'decks') {
+                        setActiveDeckId(null);
+                        setSharedDeck(null);
+                      }
                       setMobileMoreOpen(false);
                       setView(item.id);
                     }}
@@ -3571,6 +3579,10 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             if (item.id === 'buylist') setBuyListScope('all');
+                            if (item.id === 'decks') {
+                              setActiveDeckId(null);
+                              setSharedDeck(null);
+                            }
                             setMobileMoreOpen(false);
                             setView(item.id);
                           }}

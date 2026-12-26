@@ -1,9 +1,21 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.8.2';
 
 export const CHANGELOG = [
+  {
+    version: '1.8.2',
+    date: 'Dec 26, 2026',
+    title: 'Decks Navigation Returns to Lobby',
+    summary: 'Clicking Decks in the sidebar or mobile navigation now always returns straight to the main Decks lobby instead of staying inside the previously open deck.',
+    changes: [
+      {
+        type: 'fixed',
+        text: 'Cleared active and shared deck selection when clicking Decks in the left sidebar, mobile bottom tab bar, or More drawer.',
+      },
+    ],
+  },
   {
     version: '1.8.1',
     date: 'Dec 26, 2026',
