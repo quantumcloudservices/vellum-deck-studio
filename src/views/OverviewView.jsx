@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ColorIdentityPips, ManaPip } from '../components/ManaSymbols.jsx';
+import { PriceBreakdownPopover } from '../components/PriceBreakdownPopover.jsx';
 import { formatUSD } from '../services/scryfall.js';
 import { PORTFOLIO_HISTORY, TRACKED_SETS } from '../data/seedData.js';
 
@@ -271,16 +272,33 @@ export function OverviewView({
     let totalValue = 0;
     let totalCopies = 0;
     let foilCopies = 0;
+    let etchedCopies = 0;
+    let eurTotal = 0;
+    let eurUsdEquiv = 0;
+    let eurPricedCount = 0;
+    let unpricedCount = 0;
     const colorCounts = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
 
     for (const entry of collection) {
-      const card = getCard(entry.name);
-      const unit = entry.foil
+      const card = getCard(entry.name, entry);
+      const isFoil = Boolean(entry.foil || entry.finish === 'foil' || entry.finish === 'etched');
+      const unit = isFoil
         ? card.usdFoil ?? (card.usd || 0) * 1.65
         : card.usd || 0;
       totalValue += unit * entry.qty;
       totalCopies += entry.qty;
-      if (entry.foil) foilCopies += entry.qty;
+      if (entry.finish === 'etched') etchedCopies += entry.qty;
+      else if (isFoil) foilCopies += entry.qty;
+      if (!(unit > 0)) unpricedCount += entry.qty;
+
+      const cardEur = isFoil ? (card.eurFoil ?? card.eur ?? 0) : (card.eur ?? 0);
+      if (cardEur > 0) {
+        eurTotal += cardEur * entry.qty;
+        eurUsdEquiv += cardEur * 1.09 * entry.qty;
+        eurPricedCount += entry.qty;
+      } else {
+        eurUsdEquiv += unit * 0.91 * entry.qty;
+      }
 
       const id = card.colorIdentity || [];
       if (id.length === 0) colorCounts.C += entry.qty;
@@ -288,11 +306,32 @@ export function OverviewView({
     }
 
     const totalColorPips = Object.values(colorCounts).reduce((a, b) => a + b, 0) || 1;
+    const ckEst = +(totalValue * 1.12).toFixed(2);
+    const buylistEst = +(totalValue * 0.58).toFixed(2);
+    const cmUsd = +(eurUsdEquiv > 0 ? eurUsdEquiv : totalValue * 0.91).toFixed(2);
+    const tcgEst = +(totalValue * 0.96).toFixed(2);
+    const priceBreakdown = {
+      tcgMarket: +totalValue.toFixed(2),
+      eurTotal: +eurTotal.toFixed(2),
+      eurUsdEquiv: cmUsd,
+      eurPricedCount,
+      ckEst,
+      buylistEst,
+      lowEst: Math.min(tcgEst, cmUsd, totalValue),
+      midEst: +totalValue.toFixed(2),
+      highEst: Math.max(ckEst, totalValue, cmUsd),
+      foilCount: foilCopies,
+      etchedCount: etchedCopies,
+      unpricedCount,
+      pricedTotal: totalCopies,
+    };
+
     return {
       totalValue,
+      priceBreakdown,
       totalCopies,
       uniquePrints: new Set(collection.map((e) => e.name)).size,
-      foilCopies,
+      foilCopies: foilCopies + etchedCopies,
       colorCounts,
       totalColorPips,
     };
@@ -301,8 +340,9 @@ export function OverviewView({
   const crownJewels = useMemo(() => {
     return [...collection]
       .map((entry) => {
-        const card = getCard(entry.name);
-        const unit = entry.foil
+        const card = getCard(entry.name, entry);
+        const isFoil = Boolean(entry.foil || entry.finish === 'foil' || entry.finish === 'etched');
+        const unit = isFoil
           ? card.usdFoil ?? (card.usd || 0) * 1.65
           : card.usd || 0;
         return { entry, card, unit };
@@ -320,7 +360,7 @@ export function OverviewView({
 
       for (const c of deck.cards) {
         if (c.board === 'sideboard') continue;
-        const card = getCard(c.name);
+        const card = getCard(c.name, c);
         const have = Math.min(ownedMap[c.name] || 0, c.qty);
         const miss = Math.max(0, c.qty - (ownedMap[c.name] || 0));
         required += c.qty;
@@ -394,8 +434,14 @@ export function OverviewView({
       <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--line)] pb-6 sm:pb-7 gap-x-4 gap-y-5 sm:gap-y-6">
         <div className="pr-2 sm:pr-6 lg:border-r border-[var(--line)]">
           <div className="text-[12px] text-[var(--ink-muted)]">Vault Valuation</div>
-          <div className="font-mono-num text-[22px] sm:text-[26px] font-medium tracking-[-0.025em] mt-1 text-[var(--ink)]">
-            {formatUSD(stats.totalValue)}
+          <div className="mt-1">
+            <PriceBreakdownPopover
+              totalValue={stats.totalValue}
+              breakdown={stats.priceBreakdown}
+              title="Vault Price Breakdown"
+              className="text-[22px] sm:text-[26px] font-medium tracking-[-0.025em]"
+              iconClassName="w-4 h-4"
+            />
           </div>
           <div className="text-[11.5px] sm:text-[12px] text-[var(--positive)] mt-1 font-mono-num">
             {stats.uniquePrints} unique prints

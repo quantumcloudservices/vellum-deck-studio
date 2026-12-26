@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vellum-shell-v10';
+const CACHE_NAME = 'vellum-shell-v11';
 const ART_CACHE_NAME = 'sigil-card-art-v1';
 const ART_CACHE_LIMIT = 350;
 const SHELL_CACHE_LIMIT = 80;

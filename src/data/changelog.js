@@ -1,9 +1,26 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.8.3';
+export const APP_VERSION = '1.8.4';
 
 export const CHANGELOG = [
+  {
+    version: '1.8.4',
+    date: 'Dec 26, 2026',
+    title: 'Vault Overview Price Breakdown & Shared Tooltip',
+    summary:
+      'Added the same interactive Price Breakdown popover to Vault Valuation on Overview and upgraded Overview stats/cards to use exact imported prints.',
+    changes: [
+      {
+        type: 'new',
+        text: 'Extracted PriceBreakdownPopover and wired it into Vault Overview (Vault Valuation KPI) showing Low/Mid/High range, TCGplayer USD Market, Cardmarket real EUR trend, Card Kingdom est., finish counts, buylist est., and honest Scryfall API limits.',
+      },
+      {
+        type: 'improved',
+        text: 'Updated Vault Overview valuation, Highest Value Plates, and deck summary totals to honor exact per-entry prints and Foil/Etched finishes.',
+      },
+    ],
+  },
   {
     version: '1.8.3',
     date: 'Dec 26, 2026',
