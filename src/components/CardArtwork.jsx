@@ -29,6 +29,7 @@ export function CardArtwork({
   variant = 'normal', // 'normal' | 'art_crop' | 'thumb'
   foil = false,
   tilt = false,
+  overlay = null,
   className = '',
   alt,
   loading = 'lazy',
@@ -83,11 +84,14 @@ export function CardArtwork({
 
   const colors = card?.colorIdentity?.length ? card.colorIdentity : card?.colors || [];
 
+  const isFullCard = variant === 'normal';
+  const cardRadiusStyle = isFullCard ? { borderRadius: '4.8% / 3.45%' } : undefined;
+
   if (!src || imgFailed) {
     return (
       <div
         className={`relative overflow-hidden select-none flex flex-col justify-between p-3 text-white ${className}`}
-        style={{ background: getFallbackGradient(colors) }}
+        style={{ background: getFallbackGradient(colors), ...cardRadiusStyle }}
         aria-label={alt || card?.name || 'Card artwork'}
       >
         <div
@@ -126,6 +130,7 @@ export function CardArtwork({
           )}
         </div>
         {foil && <div className="foil-overlay" />}
+        {overlay}
       </div>
     );
   }
@@ -134,30 +139,39 @@ export function CardArtwork({
     <div
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
-      className={`relative overflow-hidden bg-[var(--surface-subtle)] ${
-        enableTilt ? 'card-tilt-wrap' : ''
+      className={`relative bg-transparent ${
+        enableTilt ? 'card-tilt-wrap' : 'overflow-hidden'
       } ${className}`}
+      style={cardRadiusStyle}
     >
-      {!loaded && (
-        <div
-          className="absolute inset-0 animate-pulse"
-          style={{ background: getFallbackGradient(colors), opacity: 0.35 }}
-        />
-      )}
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt || card?.name || 'Magic card'}
-        loading={loading}
-        decoding="async"
-        onLoad={() => setLoaded(true)}
-        onError={() => setImgFailed(true)}
-        className={`w-full h-full object-cover transition-opacity duration-200 ${
+      <div
+        className={`relative w-full h-full overflow-hidden ${
           enableTilt ? 'card-tilt-inner' : ''
-        } ${loaded ? 'opacity-100' : 'opacity-0'}`}
-      />
-      {variant !== 'thumb' && <div className="card-glare" />}
-      {foil && <div className="foil-overlay" />}
+        } ${loaded ? 'bg-transparent' : 'bg-[var(--surface-subtle)]'}`}
+        style={cardRadiusStyle}
+      >
+        {!loaded && (
+          <div
+            className="absolute inset-0 animate-pulse"
+            style={{ background: getFallbackGradient(colors), opacity: 0.4 }}
+          />
+        )}
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt || card?.name || 'Magic card'}
+          loading={loading}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setImgFailed(true)}
+          className={`w-full h-full object-cover transition-opacity duration-200 ${
+            isFullCard ? 'scale-[1.012]' : ''
+          } ${loaded ? 'opacity-100' : 'opacity-0'}`}
+        />
+        {variant !== 'thumb' && <div className="card-glare" />}
+        {foil && <div className="foil-overlay" />}
+        {overlay}
+      </div>
     </div>
   );
 }

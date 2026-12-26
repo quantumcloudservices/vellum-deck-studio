@@ -48,7 +48,7 @@ export function CardHoverPreview({ preview, onDismiss }) {
           >
             <X className="w-3.5 h-3.5" />
           </button>
-          <div className="aspect-[63/88] rounded-[11px] overflow-hidden border border-[var(--line-strong)] bg-[var(--bg)]">
+          <div className="aspect-[63/88] bg-transparent" style={{ borderRadius: '4.8% / 3.45%' }}>
             <CardArtwork
               key={displayCard.imageNormal || displayCard.name}
               card={displayCard}
@@ -117,7 +117,7 @@ export function CardHoverPreview({ preview, onDismiss }) {
         className="rounded-2xl border border-[#e0d2b5]/55 bg-[var(--surface)]/97 backdrop-blur-md p-2.5 space-y-2"
         style={{ boxShadow: '0 22px 64px rgba(0,0,0,0.68), 0 0 0 1px rgba(224,210,181,0.18)' }}
       >
-        <div className="aspect-[63/88] rounded-[11px] overflow-hidden border border-[var(--line-strong)] bg-[var(--bg)]">
+        <div className="aspect-[63/88] bg-transparent" style={{ borderRadius: '4.8% / 3.45%' }}>
           <CardArtwork
             key={displayCard.imageNormal || displayCard.name}
             card={displayCard}

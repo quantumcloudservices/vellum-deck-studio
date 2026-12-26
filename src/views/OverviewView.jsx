@@ -112,7 +112,10 @@ function PortfolioChart({ currentValue, activeAccountId = 'acct-primary' }) {
       <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div>
           <div className="flex items-baseline gap-3">
-            <span className="font-mono-num text-[32px] font-medium tracking-[-0.03em] leading-none text-[var(--ink)]">
+            <span
+              key={`${range}-${hoverIdx ?? 'end'}`}
+              className="font-mono-num text-[28px] sm:text-[32px] font-medium tracking-[-0.03em] leading-none text-[var(--ink)] animate-price-pop"
+            >
               {formatUSD(activePt.value)}
             </span>
             <span
@@ -179,13 +182,15 @@ function PortfolioChart({ currentValue, activeAccountId = 'acct-primary' }) {
             );
           })}
 
-          <path d={areaPath} fill="url(#sigilArea)" />
+          <path key={`area-${range}`} d={areaPath} fill="url(#sigilArea)" className="animate-backdrop-in" />
           <path
+            key={`line-${range}`}
             d={linePath}
             fill="none"
             stroke="var(--ink)"
             strokeWidth="1.9"
             strokeLinecap="round"
+            className="animate-backdrop-in"
           />
 
           {/* Active crosshair */}
@@ -502,7 +507,7 @@ export function OverviewView({
                     </div>
                     <div className="h-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-[var(--ink)]"
+                        className="h-full rounded-full bg-[var(--ink)] transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -533,7 +538,7 @@ export function OverviewView({
             return (
               <div
                 key={deck.id}
-                className="group flex flex-col border border-[var(--line)] bg-[var(--surface)] rounded-[14px] overflow-hidden plate-ticks transition-colors hover:border-[var(--line-strong)]"
+                className="group flex flex-col border border-[var(--line)] bg-[var(--surface)] rounded-[14px] overflow-hidden plate-ticks transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1 hover:border-[var(--line-strong)] hover:shadow-[var(--shadow-card)]"
               >
                 <div
                   className="relative aspect-[16/9] cursor-pointer overflow-hidden"
@@ -641,10 +646,10 @@ export function OverviewView({
                 className="group text-left cursor-pointer focus:outline-none"
               >
                 <div
-                  className="aspect-[63/88] rounded-[10px] overflow-hidden plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
-                  style={{ boxShadow: 'var(--shadow-card)' }}
+                  className="aspect-[63/88] bg-transparent transition-transform duration-300 ease-out group-hover:-translate-y-1"
+                  style={{ borderRadius: '4.8% / 3.45%' }}
                 >
-                  <CardArtwork card={card} foil={entry.foil} tilt className="w-full h-full" />
+                  <CardArtwork card={card} foil={entry.foil} tilt className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
                 </div>
                 <div className="mt-2 px-0.5">
                   <div className="text-[12.5px] font-medium text-[var(--ink)] truncate flex items-center gap-1">

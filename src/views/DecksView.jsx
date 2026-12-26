@@ -995,7 +995,10 @@ const ANY_NUMBER_CARDS = new Set([
       </div>
 
       {/* Deck Banner */}
-      <div className="relative rounded-2xl overflow-hidden border border-[var(--line)] min-h-[190px] flex items-end plate-ticks">
+      <div
+        key={`banner-${activeDeck.id}`}
+        className="animate-view relative rounded-2xl overflow-hidden border border-[var(--line)] min-h-[190px] flex items-end plate-ticks"
+      >
         <div className="absolute inset-0">
           <CardArtwork card={cover} variant="art_crop" loading="eager" className="w-full h-full" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/50 to-black/20" />
@@ -1125,7 +1128,7 @@ const ANY_NUMBER_CARDS = new Set([
                   </span>
                   <div className="w-full h-[68px] flex items-end rounded-sm bg-[var(--surface-subtle)]/70 overflow-hidden">
                     <div
-                      className="w-full rounded-t-[3px] transition-all duration-300"
+                      className="w-full rounded-t-[3px] transition-[height,opacity,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                       style={{
                         height: `${heightPct}%`,
                         backgroundColor: active ? 'var(--mana-u)' : 'var(--ink)',
@@ -1339,10 +1342,10 @@ const ANY_NUMBER_CARDS = new Set([
                           setHoverPreview((p) => (p ? { ...p, x: e.clientX, y: e.clientY } : null))
                         }
                         onMouseLeave={() => setHoverPreview(null)}
-                        className="relative aspect-[63/88] rounded-[10px] overflow-hidden cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
-                        style={{ boxShadow: 'var(--shadow-card)' }}
+                        className="relative aspect-[63/88] bg-transparent cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
+                        style={{ borderRadius: '4.8% / 3.45%' }}
                       >
-                        <CardArtwork card={card} className="w-full h-full" />
+                        <CardArtwork card={card} className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
 
                         {/* Delete card button (top-right, above hover preview) */}
                         {!isSharedView && (
@@ -1403,7 +1406,7 @@ const ANY_NUMBER_CARDS = new Set([
                         <div className="flex items-center gap-1.5 font-mono-num text-[10.5px]">
                           <span className="text-[var(--ink-secondary)] font-medium">{entry.qty}×</span>
                           {entry.proxy ? (
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-seal)] text-[#15171a]">
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium">
                               Proxy
                             </span>
                           ) : missing > 0 ? (
@@ -1487,7 +1490,7 @@ const ANY_NUMBER_CARDS = new Set([
                           {entry.name}
                         </button>
                         {entry.proxy ? (
-                          <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--accent-seal)] text-[#15171a] shrink-0">
+                          <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium shrink-0">
                             Proxy
                           </span>
                         ) : missing > 0 ? (

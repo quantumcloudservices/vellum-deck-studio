@@ -691,10 +691,10 @@ export function SmartDeckView({
                 <div key={`${entry.board}-${entry.name}`} className="group flex flex-col">
                   <div
                     onClick={() => onInspectCard(entry.name)}
-                    className="relative aspect-[63/88] rounded-[10px] overflow-hidden cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
-                    style={{ boxShadow: 'var(--shadow-card)' }}
+                    className="relative aspect-[63/88] bg-transparent cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
+                    style={{ borderRadius: '4.8% / 3.45%' }}
                   >
-                    <CardArtwork card={card} className="w-full h-full" />
+                    <CardArtwork card={card} className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
                     <button
                       onClick={(e) => {
                         e.stopPropagation();

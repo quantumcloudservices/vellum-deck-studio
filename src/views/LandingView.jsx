@@ -634,11 +634,11 @@ export function LandingView({
                     <div
                       key={item.name}
                       onMouseEnter={() => setFanFocus(idx)}
-                      className="absolute w-[162px] sm:w-[192px] aspect-[63/88] rounded-[13px] overflow-hidden cursor-pointer transition-all duration-300 ease-out"
+                      className="absolute w-[162px] sm:w-[192px] aspect-[63/88] bg-transparent cursor-pointer transition-all duration-300 ease-out"
                       style={{
                         transform: `translate(${t.x}px, ${t.y}px) rotate(${t.r}deg) scale(${scale})`,
                         zIndex: t.z,
-                        boxShadow: 'var(--shadow-card)',
+                        borderRadius: '4.8% / 3.45%',
                       }}
                     >
                       <CardArtwork
@@ -646,7 +646,7 @@ export function LandingView({
                         foil={item.foil}
                         tilt={isFocused}
                         loading="eager"
-                        className="w-full h-full"
+                        className="w-full h-full drop-shadow-[0_18px_30px_rgba(16,18,22,0.28)]"
                       />
                     </div>
                   );

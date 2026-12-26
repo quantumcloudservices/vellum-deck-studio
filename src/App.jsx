@@ -3418,8 +3418,8 @@ export default function App() {
                     aria-current={active ? 'page' : undefined}
                   >
                     <span
-                      className={`px-3 py-1 rounded-full transition-colors ${
-                        active ? 'bg-[var(--accent-soft)]' : ''
+                      className={`px-3 py-1 rounded-full transition-all duration-200 ${
+                        active ? 'bg-[var(--accent-soft)] scale-105' : ''
                       }`}
                     >
                       <Icon className="w-[18px] h-[18px]" />
@@ -3439,8 +3439,8 @@ export default function App() {
                 aria-label="More modules and settings"
               >
                 <span
-                  className={`relative px-3 py-1 rounded-full transition-colors ${
-                    mobileMoreOpen || moreActive ? 'bg-[var(--accent-soft)]' : ''
+                  className={`relative px-3 py-1 rounded-full transition-all duration-200 ${
+                    mobileMoreOpen || moreActive ? 'bg-[var(--accent-soft)] scale-105' : ''
                   }`}
                 >
                   <LayoutGrid className="w-[18px] h-[18px]" />

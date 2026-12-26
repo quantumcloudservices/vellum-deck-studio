@@ -598,15 +598,18 @@ export function CollectionView({
         </div>
       ) : viewMode === 'grid' ? (
         /* Gallery Plate Grid */
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-6">
+        <div
+          key={`grid-${binderTab}`}
+          className="animate-view grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-x-3 sm:gap-x-4 gap-y-5 sm:gap-y-6"
+        >
           {filtered.map((item) => (
             <div key={item.id} className="group flex flex-col">
               <div
                 onClick={() => onInspectCard(item.name)}
-                className="relative aspect-[63/88] rounded-[11px] overflow-hidden cursor-pointer plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
-                style={{ boxShadow: 'var(--shadow-card)' }}
+                className="relative aspect-[63/88] bg-transparent cursor-pointer transition-transform duration-300 ease-out group-hover:-translate-y-1"
+                style={{ borderRadius: '4.8% / 3.45%' }}
               >
-                <CardArtwork card={item.card} foil={item.foil} tilt className="w-full h-full" />
+                <CardArtwork card={item.card} foil={item.foil} tilt className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
 
                 {/* Delete button (top-right, above tilt stacking context) */}
                 <button

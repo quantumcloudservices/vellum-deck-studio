@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
 import { ManaCost } from '../components/ManaSymbols.jsx';
+import { MarketLogo } from '../components/MarketLogo.jsx';
 import { csvEscapeCell, downloadTextFile, formatUSD } from '../services/scryfall.js';
 import { getExternalLinks } from '../services/cardInsights.js';
 import { encodeTradePayload, decodeTradePayload } from '../services/tradeShare.js';
@@ -458,6 +459,27 @@ export function TradeListView({
                 })}
               </div>
             </div>
+            {(mySide > 0 || theirSide > 0) && (
+              <div className="pt-2 border-t border-[var(--line)] space-y-1.5">
+                <div className="flex items-center justify-between font-mono-num text-[10.5px] text-[var(--ink-muted)]">
+                  <span>Your Side · {Math.round((mySide / (mySide + theirSide)) * 100)}%</span>
+                  <span>Their Offer · {Math.round((theirSide / (mySide + theirSide)) * 100)}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[var(--line)] overflow-hidden flex">
+                  <div
+                    className="h-full bg-[var(--ink)] transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{ width: `${(mySide / (mySide + theirSide)) * 100}%` }}
+                  />
+                  <div
+                    className="h-full transition-[width,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{
+                      width: `${(theirSide / (mySide + theirSide)) * 100}%`,
+                      backgroundColor: delta >= -Math.max(1, maxSide * 0.05) ? 'var(--positive)' : 'var(--warning)',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -468,7 +490,10 @@ export function TradeListView({
           No cards selected for this trade sheet. Choose a binder above to populate it.
         </div>
       ) : previewPublic ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-6">
+        <div
+          key="public-grid"
+          className="animate-view grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-x-3 sm:gap-x-4 gap-y-5 sm:gap-y-6"
+        >
           {filteredVisible.map((item) => (
             <button
               key={item.id}
@@ -476,10 +501,10 @@ export function TradeListView({
               className="group text-left cursor-pointer"
             >
               <div
-                className="aspect-[63/88] rounded-[11px] overflow-hidden plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
-                style={{ boxShadow: 'var(--shadow-card)' }}
+                className="aspect-[63/88] bg-transparent plate-ticks transition-transform duration-300 ease-out group-hover:-translate-y-1"
+                style={{ borderRadius: '4.8% / 3.45%' }}
               >
-                <CardArtwork card={item.card} foil={item.foil} className="w-full h-full" />
+                <CardArtwork card={item.card} foil={item.foil} className="w-full h-full drop-shadow-[0_14px_24px_rgba(16,18,22,0.22)]" />
               </div>
               <div className="mt-2 px-0.5 space-y-0.5">
                 <div className="flex items-center justify-between gap-1 text-[13px] font-medium">
@@ -497,7 +522,7 @@ export function TradeListView({
           ))}
         </div>
       ) : (
-        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
+        <div key="manage-table" className="animate-view rounded-xl border border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--line)] font-mono-num text-[10.5px] uppercase tracking-[0.07em] text-[var(--ink-muted)]">
@@ -561,9 +586,18 @@ export function TradeListView({
                             const ml = getExternalLinks(item.card);
                             return (
                               <span className="inline-flex items-center gap-1 ml-0.5">
-                                <a href={ml.tcgplayer} target="_blank" rel="noopener noreferrer" className="text-[9px] px-1 py-0.5 rounded border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]" title="TCGplayer">TCG</a>
-                                <a href={ml.cardkingdom} target="_blank" rel="noopener noreferrer" className="text-[9px] px-1 py-0.5 rounded border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]" title="Card Kingdom">CK</a>
-                                <a href={ml.cardmarket} target="_blank" rel="noopener noreferrer" className="text-[9px] px-1 py-0.5 rounded border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]" title="Cardmarket">CM</a>
+                                <a href={ml.tcgplayer} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-full border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors" title="TCGplayer">
+                                  <MarketLogo vendor="tcgplayer" size="xs" />
+                                  <span className="text-[9px]">TCG</span>
+                                </a>
+                                <a href={ml.cardkingdom} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-full border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors" title="Card Kingdom">
+                                  <MarketLogo vendor="cardkingdom" size="xs" />
+                                  <span className="text-[9px]">CK</span>
+                                </a>
+                                <a href={ml.cardmarket} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-full border border-[var(--line)] hover:border-[var(--line-strong)] hover:text-[var(--ink)] transition-colors" title="Cardmarket">
+                                  <MarketLogo vendor="cardmarket" size="xs" />
+                                  <span className="text-[9px]">CM</span>
+                                </a>
                               </span>
                             );
                           })()}

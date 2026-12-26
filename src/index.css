@@ -268,14 +268,19 @@
 
 /* Interactive 3D card glare & holographic foil tracking */
 .card-tilt-wrap {
-  perspective: 900px;
+  perspective: 960px;
   transform-style: preserve-3d;
+  background-color: transparent;
 }
 .card-tilt-wrap:hover {
   z-index: 5;
 }
 .card-tilt-inner {
-  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
+  transform-origin: center center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: inherit;
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
   will-change: transform;
 }
@@ -365,60 +370,102 @@
 
 /* Smooth view entrance */
 @keyframes viewReveal {
-  from {
+  0% {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 14px, 0) scale(0.992);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 .animate-view {
-  animation: viewReveal 280ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
+  animation: viewReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Subtle modal / drawer enter */
 @keyframes panelIn {
-  from {
+  0% {
     opacity: 0;
-    transform: translateX(20px);
+    transform: translate3d(38px, 0, 0);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes panelInMobile {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 44px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 .animate-drawer {
-  animation: panelIn 260ms cubic-bezier(0.19, 1, 0.22, 1) forwards;
+  animation: panelIn 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@media (max-width: 639px) {
+  .animate-drawer {
+    animation: panelInMobile 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
 }
 
 @keyframes modalIn {
-  from {
+  0% {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translate3d(0, 16px, 0) scale(0.972);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 .animate-modal {
-  animation: modalIn 220ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
+  animation: modalIn 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes sheetIn {
-  from {
-    opacity: 0;
-    transform: translateY(100%);
+  0% {
+    opacity: 0.4;
+    transform: translate3d(0, 100%, 0);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 .animate-sheet {
-  animation: sheetIn 260ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
+  animation: sheetIn 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Reusable GPU-friendly ambient card-art backdrop (lighter blur on mobile for 60fps) */
+.ambient-art-blur {
+  filter: blur(64px) saturate(1.38);
+  will-change: opacity;
+}
+@media (max-width: 767px) {
+  .ambient-art-blur {
+    filter: blur(34px) saturate(1.25);
+  }
+}
+
+/* Prevent horizontal card/filter swipes from triggering page back/forward on touch */
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Disable stuck hover-only 3D tilt on touch screens */
+@media (hover: none) {
+  .card-tilt-inner {
+    transform: none !important;
+  }
+  .card-tilt-wrap:hover .card-glare {
+    opacity: 0;
+  }
 }
 
 /* Hide scrollbars on horizontal filter rails while keeping scroll */
@@ -605,6 +652,153 @@
   animation: onTurnPulse 1.9s ease-in-out infinite;
 }
 
+@keyframes spotlightCardNext {
+  0% {
+    opacity: 0;
+    transform: translate3d(76px, 8px, 0) scale(0.92) rotate(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes spotlightCardOutNext {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-72px, -4px, 0) scale(0.92) rotate(-2.5deg);
+  }
+}
+@keyframes spotlightCardPrev {
+  0% {
+    opacity: 0;
+    transform: translate3d(-72px, 6px, 0) scale(0.93) rotate(-2.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes spotlightCardOutPrev {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(72px, -4px, 0) scale(0.92) rotate(2.5deg);
+  }
+}
+@keyframes spotlightInfoNext {
+  0% {
+    opacity: 0;
+    transform: translate3d(34px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes spotlightInfoPrev {
+  0% {
+    opacity: 0;
+    transform: translate3d(-34px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes spotlightBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes spotlightBackdropOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes printSwapPop {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.955);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.018);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes cardGlintSweep {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(170%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+@keyframes priceValuePop {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.animate-spotlight-next {
+  animation: spotlightCardNext 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-spotlight-out-next {
+  animation: spotlightCardOutNext 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-spotlight-prev {
+  animation: spotlightCardPrev 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-spotlight-out-prev {
+  animation: spotlightCardOutPrev 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-spotlight-info-next {
+  animation: spotlightInfoNext 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-spotlight-info-prev {
+  animation: spotlightInfoPrev 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-backdrop-in {
+  animation: spotlightBackdropIn 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-backdrop-out {
+  animation: spotlightBackdropOut 580ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-print-swap {
+  animation: printSwapPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-card-glint {
+  animation: cardGlintSweep 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-price-pop {
+  animation: priceValuePop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-view,
   .animate-drawer,
@@ -612,6 +806,17 @@
   .animate-sheet,
   .animate-scan-band,
   .pod-card-on-turn,
+  .animate-spotlight-next,
+  .animate-spotlight-out-next,
+  .animate-spotlight-prev,
+  .animate-spotlight-out-prev,
+  .animate-spotlight-info-next,
+  .animate-spotlight-info-prev,
+  .animate-backdrop-in,
+  .animate-backdrop-out,
+  .animate-print-swap,
+  .animate-card-glint,
+  .animate-price-pop,
   .scan-laser::after {
     animation: none;
   }

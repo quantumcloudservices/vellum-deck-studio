@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { CardArtwork } from './CardArtwork.jsx';
 import { ManaCost, OracleText } from './ManaSymbols.jsx';
+import { MarketLogo } from './MarketLogo.jsx';
 import { PrintPickerModal } from './PrintPickerModal.jsx';
 import { formatUSD } from '../services/scryfall.js';
 import {
@@ -45,10 +46,12 @@ export function CardInspectorModal({
   const [selectedDeckId, setSelectedDeckId] = useState(decks[0]?.id || '');
   const [previewFoil, setPreviewFoil] = useState(null); // null = auto from owned, boolean = explicit toggle
   const [pickingPrint, setPickingPrint] = useState(false);
+  const [glintSeq, setGlintSeq] = useState(0);
 
   useEffect(() => {
     setPreviewFoil(null);
     setPickingPrint(false);
+    if (cardName) setGlintSeq((s) => s + 1);
   }, [cardName]);
 
   useEffect(() => {
@@ -100,12 +103,12 @@ export function CardInspectorModal({
       aria-label={`Inspect ${card.name}`}
     >
       <aside
-        className="animate-drawer w-full max-w-[460px] h-full bg-[var(--surface)] border-l border-[var(--line)] overflow-y-auto flex flex-col"
+        className="animate-drawer w-full sm:max-w-[460px] h-[100dvh] bg-[var(--surface)] sm:border-l border-[var(--line)] overflow-y-auto flex flex-col"
         onClick={(e) => e.stopPropagation()}
         style={{ boxShadow: 'var(--shadow-float)' }}
       >
         {/* Top Bar */}
-        <div className="sticky top-0 z-20 flex items-center justify-between px-6 py-4 bg-[var(--surface)]/95 backdrop-blur-sm border-b border-[var(--line)]">
+        <div className="sticky top-0 z-20 safe-top flex items-center justify-between px-4 sm:px-6 pb-3.5 sm:py-4 bg-[var(--surface-solid)] border-b border-[var(--line)]">
           <div className="min-w-0">
             <div className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)] truncate">
               {card.set || 'MTG'} · #{card.collectorNumber || '—'} · {card.rarity}
@@ -113,7 +116,10 @@ export function CardInspectorModal({
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setPreviewFoil((v) => !(v !== null ? v : hasFoilOwned))}
+              onClick={() => {
+                setPreviewFoil((v) => !(v !== null ? v : hasFoilOwned));
+                setGlintSeq((s) => s + 1);
+              }}
               className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
                 effectivePreviewFoil
                   ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]'
@@ -134,14 +140,34 @@ export function CardInspectorModal({
           </div>
         </div>
 
-        <div className="p-6 space-y-6 flex-1">
-          {/* Card Plate Preview */}
-          <div className="flex flex-col items-center gap-3">
+        <div className="p-4 sm:p-6 space-y-6 flex-1 relative overflow-x-clip bg-[var(--surface-solid)]">
+          {/* Dynamic Ambient Card-Art Reflection (seam-free top/bottom mask) */}
+          {(card.imageArtCrop || card.imageNormal) && (
             <div
-              className={`group w-[250px] aspect-[63/88] rounded-[13px] overflow-hidden plate-ticks ${
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[420px] overflow-hidden z-0"
+              style={{
+                WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 58%, transparent 100%)',
+                maskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 58%, transparent 100%)',
+              }}
+            >
+              <img
+                key={card.imageArtCrop || card.imageNormal}
+                src={card.imageArtCrop || card.imageNormal}
+                alt=""
+                className="ambient-art-blur animate-backdrop-in absolute left-1/2 -translate-x-1/2 -top-6 w-[400px] h-[400px] object-cover opacity-[0.22] dark:opacity-[0.30]"
+              />
+            </div>
+          )}
+
+          {/* Card Plate Preview */}
+          <div className="relative z-10 flex flex-col items-center gap-3">
+            <div
+              key={`${card.name}-${card.set}-${card.collectorNumber}-${glintSeq}`}
+              className={`group relative w-[224px] sm:w-[250px] aspect-[63/88] bg-transparent animate-print-swap ${
                 effectivePreviewFoil ? 'foil-active' : ''
               }`}
-              style={{ boxShadow: 'var(--shadow-card)' }}
+              style={{ borderRadius: '4.8% / 3.45%' }}
             >
               <CardArtwork
                 card={card}
@@ -149,12 +175,29 @@ export function CardInspectorModal({
                 foil={effectivePreviewFoil}
                 tilt
                 loading="eager"
-                className="w-full h-full"
+                className="w-full h-full drop-shadow-[0_22px_36px_rgba(16,18,22,0.34)]"
+                overlay={
+                  <span
+                    key={`insp-glint-${glintSeq}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+                    style={{ borderRadius: 'inherit' }}
+                  >
+                    <span
+                      className="block absolute inset-y-0 w-[44%] animate-card-glint"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.38) 50%, transparent 100%)',
+                      }}
+                    />
+                  </span>
+                }
               />
             </div>
             <button
+              type="button"
               onClick={() => setPickingPrint(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--surface)]/85 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
             >
               <ImageIcon className="w-3.5 h-3.5" />
               Change Print / Art ({card.set} #{card.collectorNumber || '—'})
@@ -162,7 +205,7 @@ export function CardInspectorModal({
           </div>
 
           {/* Card Identity */}
-          <div className="space-y-2 border-b border-[var(--line)] pb-5">
+          <div className="relative z-10 space-y-2 border-b border-[var(--line)] pb-5">
             <div className="flex items-start justify-between gap-3">
               <h2 className="text-[22px] font-semibold tracking-[-0.025em] leading-tight text-[var(--ink)]">
                 {card.name}
@@ -264,7 +307,7 @@ export function CardInspectorModal({
                   <div className="space-y-2">
                     {info.combos.map((c, idx) => (
                       <div key={idx} className="p-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]/50 space-y-1">
-                        <span className="font-mono-num text-[9.5px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-[var(--accent-seal)] text-[#15171a] font-medium">
+                        <span className="font-mono-num text-[9.5px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium">
                           {c.tag}
                         </span>
                         <div className="text-[12px] font-medium text-[var(--ink)]">
@@ -280,26 +323,90 @@ export function CardInspectorModal({
                   </div>
                 ) : null}
 
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  <a href={links.tcgplayer} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line-strong)] bg-[var(--surface-subtle)]/60 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    TCGplayer <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a href={links.cardkingdom} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line-strong)] bg-[var(--surface-subtle)]/60 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    Card Kingdom <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a href={links.cardmarket} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line-strong)] bg-[var(--surface-subtle)]/60 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    Cardmarket <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a href={links.spellbook} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    Spellbook <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a href={links.edhrec} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    EDHREC <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a href={links.scryfall} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)]">
-                    Scryfall <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
+                {(() => {
+                  const vendorRows = [
+                    { key: 'tcgplayer', label: 'TCGplayer', href: links.tcgplayer, exact: links.exactPrint.tcgplayer, price: mkt.tcg, barColor: '#2563eb' },
+                    { key: 'cardkingdom', label: 'Card Kingdom', href: links.cardkingdom, exact: links.exactPrint.cardkingdom, price: mkt.ck, barColor: '#d97706' },
+                    { key: 'cardmarket', label: 'Cardmarket', href: links.cardmarket, exact: links.exactPrint.cardmarket, price: mkt.cm, barColor: '#0284c7' },
+                  ];
+                  const minV = Math.min(...vendorRows.map((v) => v.price));
+                  const maxV = Math.max(...vendorRows.map((v) => v.price), 0.01);
+                  return (
+                    <div className="space-y-2 pt-2">
+                      <div className="divide-y divide-[var(--line)] border-t border-b border-[var(--line)]">
+                        {vendorRows.map((v) => {
+                          const isLow = v.price === minV && maxV > 0;
+                          const pct = v.price > 0 ? Math.max(16, Math.round((v.price / maxV) * 100)) : 0;
+                          return (
+                            <a
+                              key={v.key}
+                              href={v.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center justify-between gap-2.5 py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-[var(--surface-subtle)]/70 transition-colors group"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div className="relative shrink-0">
+                                  <MarketLogo vendor={v.key} size="sm" />
+                                  {v.exact && (
+                                    <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--positive)] ring-1 ring-[var(--surface-solid)]" aria-hidden="true" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[12.5px] font-medium text-[var(--ink)] group-hover:underline truncate">
+                                      {v.label}
+                                    </span>
+                                    {isLow && mkt.market > 0 && (
+                                      <span className="font-mono-num text-[9px] px-1.5 py-0.5 rounded-full bg-[var(--positive-soft)] text-[var(--positive)] font-medium">
+                                        Lowest
+                                      </span>
+                                    )}
+                                  </div>
+                                  {v.price > 0 && (
+                                    <div className="mt-1 h-[3px] w-full max-w-[140px] rounded-full bg-[var(--line)] overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full transition-[width,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                                        style={{
+                                          width: `${pct}%`,
+                                          backgroundColor: isLow ? 'var(--positive)' : v.barColor,
+                                          opacity: isLow ? 0.92 : 0.72,
+                                        }}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 font-mono-num text-[12.5px] font-semibold">
+                                <span className={isLow && mkt.market > 0 ? 'text-[var(--positive)]' : 'text-[var(--ink)]'}>
+                                  {v.price > 0 ? formatUSD(v.price) : '—'}
+                                </span>
+                                <ExternalLink className="w-3 h-3 text-[var(--ink-muted)] group-hover:text-[var(--ink)] transition-transform group-hover:translate-x-0.5" />
+                              </div>
+                            </a>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {links.exactPrint.cardhoarder && (
+                          <a href={links.cardhoarder} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)]/50 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors">
+                            <MarketLogo vendor="cardhoarder" size="xs" /> Cardhoarder
+                          </a>
+                        )}
+                        <a href={links.spellbook} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors">
+                          Spellbook <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                        <a href={links.edhrec} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors">
+                          <MarketLogo vendor="edhrec" size="xs" /> EDHREC
+                        </a>
+                        <a href={links.scryfall} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border border-[var(--line)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors">
+                          <MarketLogo vendor="scryfall" size="xs" /> Scryfall
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}
@@ -490,7 +597,7 @@ export function CardInspectorModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="sticky bottom-0 px-6 py-4 bg-[var(--surface)]/95 backdrop-blur-sm border-t border-[var(--line)] flex items-center justify-between gap-3">
+        <div className="sticky bottom-0 z-20 safe-bottom px-4 sm:px-6 pt-3.5 sm:py-4 bg-[var(--surface)]/95 backdrop-blur-sm border-t border-[var(--line)] flex items-center justify-between gap-2.5 sm:gap-3">
           <button
             onClick={() => onAddToWishlist(card.name)}
             className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border border-[var(--line-strong)] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
@@ -521,6 +628,7 @@ export function CardInspectorModal({
         onSelectPrint={(print, isFoilSelected) => {
           const nextFoil = isFoilSelected !== undefined ? Boolean(isFoilSelected) : effectivePreviewFoil;
           setPreviewFoil(nextFoil);
+          setGlintSeq((s) => s + 1);
           // Sync foil state onto owned entries for this card when user explicitly switches finish in Print Picker
           if (ownedEntries.length > 0 && isFoilSelected !== undefined) {
             onUpdateCollectionEntry(ownedEntries[0].id, { foil: nextFoil });

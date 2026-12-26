@@ -25,6 +25,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { CardArtwork } from '../components/CardArtwork.jsx';
+import { MarketLogo } from '../components/MarketLogo.jsx';
 import { PrintPickerModal } from '../components/PrintPickerModal.jsx';
 import { formatUSD, normalizeScryfallCard } from '../services/scryfall.js';
 import {
@@ -1840,22 +1841,25 @@ export function ScannerView({
                       </div>
                       <div className="grid grid-cols-3 gap-2 font-mono-num text-center">
                         {[
-                          ['TCGplayer', mkt.tcg],
-                          ['Card Kingdom', mkt.ck],
-                          ['Cardmarket', mkt.cm],
-                        ].map(([vendor, price]) => {
+                          ['tcgplayer', 'TCGplayer', mkt.tcg],
+                          ['cardkingdom', 'Card Kingdom', mkt.ck],
+                          ['cardmarket', 'Cardmarket', mkt.cm],
+                        ].map(([logoKey, vendor, price]) => {
                           const isLow = price === Math.min(mkt.tcg, mkt.ck, mkt.cm);
                           return (
                             <div
                               key={vendor}
-                              className={`p-2 rounded-lg border ${
+                              className={`p-2 rounded-lg border transition-all ${
                                 isLow
                                   ? 'border-[var(--positive)] bg-[var(--positive-soft)]/50'
                                   : 'border-[var(--line)] bg-[var(--bg)]/50'
                               }`}
                             >
-                              <div className="text-[10px] text-[var(--ink-muted)] truncate">{vendor}</div>
-                              <div className={`text-[13px] font-semibold mt-0.5 ${isLow ? 'text-[var(--positive)]' : 'text-[var(--ink)]'}`}>
+                              <div className="flex items-center justify-center gap-1 text-[10px] text-[var(--ink-muted)]">
+                                <MarketLogo vendor={logoKey} size="xs" />
+                                <span className="truncate">{vendor === 'Card Kingdom' ? 'CK' : vendor === 'Cardmarket' ? 'CM' : 'TCG'}</span>
+                              </div>
+                              <div className={`text-[13px] font-semibold mt-1 animate-price-pop ${isLow ? 'text-[var(--positive)]' : 'text-[var(--ink)]'}`}>
                                 {formatUSD(price)}
                               </div>
                             </div>
@@ -1903,7 +1907,7 @@ export function ScannerView({
                               className="p-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]/50 space-y-1"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono-num text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-[var(--accent-seal)] text-[#15171a] font-medium">
+                                <span className="font-mono-num text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-medium">
                                   {c.tag}
                                 </span>
                               </div>
@@ -1930,20 +1934,20 @@ export function ScannerView({
 
                     {/* Quick Buyer / Research Actions */}
                     <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--line)]">
-                      <a href={links.spellbook} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)]">
+                      <a href={links.spellbook} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)] transition-colors">
                         Combos <ExternalLink className="w-3 h-3" />
                       </a>
-                      <a href={links.edhrec} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)]">
-                        EDHREC <ExternalLink className="w-3 h-3" />
+                      <a href={links.edhrec} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)] transition-colors">
+                        <MarketLogo vendor="edhrec" size="xs" /> EDHREC
                       </a>
-                      <a href={links.tcgplayer} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)]">
-                        TCG <ExternalLink className="w-3 h-3" />
+                      <a href={links.tcgplayer} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)] transition-colors">
+                        <MarketLogo vendor="tcgplayer" size="xs" /> TCG
                       </a>
-                      <a href={links.cardkingdom} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)]">
-                        CK <ExternalLink className="w-3 h-3" />
+                      <a href={links.cardkingdom} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)] transition-colors">
+                        <MarketLogo vendor="cardkingdom" size="xs" /> CK
                       </a>
-                      <a href={links.cardmarket} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)]">
-                        CM <ExternalLink className="w-3 h-3" />
+                      <a href={links.cardmarket} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border border-[var(--line)] text-[11px] font-medium hover:bg-[var(--surface-subtle)] transition-colors">
+                        <MarketLogo vendor="cardmarket" size="xs" /> CM
                       </a>
                       <button
                         onClick={() => onAddToWishlist?.(inspectedCard.name)}

@@ -1,9 +1,34 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.8.0';
 
 export const CHANGELOG = [
+  {
+    version: '1.8.0',
+    date: 'Dec 26, 2026',
+    title: 'Centric Buy List Visualizer, Market Logos & Rigid 3D Card Motion',
+    summary:
+      'Redesigned Buy List around a live card showcase with inline printing switcher, self-contained market brand emblems, clearer dual-layer transitions across the app, mobile GPU optimizations, and crisp rounded card tilt corners.',
+    changes: [
+      {
+        type: 'new',
+        text: 'Centric Buy List Visualizer: Large spotlight card view above the remaining buy list queue with Back/Next navigation (plus ←/→ keyboard shortcuts), adjacent card artwork peeks, progress rail, inline Scryfall printing strip with auto-centering, Foil sheen preview, and Rest of Buy List click-to-focus rows.',
+      },
+      {
+        type: 'new',
+        text: 'Market Brand Logos & Price Bars: Added self-contained geometric SVG emblems for TCGplayer, Card Kingdom, Cardmarket, Cardhoarder, Scryfall, EDHREC, and Lowest Combined across Buy List, Card Inspector, Trade List, and Scanner, paired with live animated vendor comparison bars, price spread pills, and +$ delta badges.',
+      },
+      {
+        type: 'improved',
+        text: 'Clearer App-Wide Motion: Dual-layer card cross-slide and ambient art backdrop crossfade in Buy List, directional title slides, persistent gliding market bars, glint sweeps, animated Overview chart/set bars, animated Trade Fairness Meter bar, animated Decks mana curve bars, and softer mobile blur + touch-safe scroll behavior.',
+      },
+      {
+        type: 'fixed',
+        text: 'Card Tilt & Dark-Mode Contrast: Rebuilt CardArtwork so the entire card (rounded 4.8%/3.45% corners, image, foil, glare, and glint) tilts as one rigid plane with transparent backing—eliminating white corner triangles, white transition flashes, and floating corner ticks across every view. Fixed dark-mode contrast on Wishlist, Proxy, and combo pills.',
+      },
+    ],
+  },
   {
     version: '1.7.0',
     date: 'Dec 25, 2026',
