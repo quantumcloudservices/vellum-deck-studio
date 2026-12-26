@@ -1,9 +1,42 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 export const CHANGELOG = [
+  {
+    version: '1.6.0',
+    date: 'Dec 25, 2026',
+    title: 'Playtest Proxy Studio: Silhouette Cameo, Foil Layers & Editable Cut Files',
+    summary:
+      'Complete rebuild of proxy printing with true PDF generation, official Silhouette Studio Type-1 marks, Proxxied-parity print finishes, and dual-file editable cut exports.',
+    changes: [
+      {
+        type: 'new',
+        text: 'Client-side vector PDF export (lazy-loaded jsPDF) at exact 63×88 mm (MTG) or 63.5×88.9 mm (Poker) sizes on US Letter and A4 in both Portrait and Landscape.',
+      },
+      {
+        type: 'new',
+        text: '3-tab Proxy Studio (Setup, Cut, Layers) with Regular, Glossy Paper, Rainbow Foil, Surge Foil, and Clear Film Layer finish profiles plus Brightness, Contrast, Saturation, Darken Black Borders & Text, and DPI controls.',
+      },
+      {
+        type: 'new',
+        text: 'Full grid presets including 3×3 (9/pg), 4×2 (8/pg), 3×2 (6/pg), 2×3 (6/pg), and 2×2 (4/pg), with Edge-Mirrored / Solid Black / Solid White bleed, X/Y printer offset calibration, rounded corner punch guides, and a 50 mm scale check ruler.',
+      },
+      {
+        type: 'new',
+        text: 'Official Silhouette Studio Type-1 marks (top-left solid square, top-right & bottom-left L-brackets) with dual-unit mm/inch sliders, preview-only keep-out hatch, and 2-file delivery: Print PDF plus editable .DXF (free Basic Ed.) or .SVG (Designer+ / Cricut) cut templates matched to each sheet’s exact card count.',
+      },
+      {
+        type: 'new',
+        text: 'Optional Foil / White-Underbase Mask layer pages, horizontally mirrored clear-film mode, duplex-safe geometric VELLUM Playtest Card Backs, optional PLAYTEST COPY stamp, and personal-testing legend in the UI and every PDF footer.',
+      },
+      {
+        type: 'fixed',
+        text: 'Replaced the old browser-print popup with reliable in-app live paper preview and PDF downloads (keeping Quick Print as a fallback).',
+      },
+    ],
+  },
   {
     version: '1.5.0',
     date: 'Dec 25, 2026',

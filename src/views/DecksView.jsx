@@ -27,6 +27,7 @@ import { CardArtwork } from '../components/CardArtwork.jsx';
 import { CardHoverPreview } from '../components/CardHoverPreview.jsx';
 import { PrintPickerModal } from '../components/PrintPickerModal.jsx';
 import { DeckBuilderCoach } from '../components/decks/DeckBuilderCoach.jsx';
+import { ProxySheetModal } from '../components/decks/ProxySheetModal.jsx';
 import { getSharedDeckUrl } from '../services/deckShare.js';
 import { ColorIdentityPips, ManaCost, ManaPip } from '../components/ManaSymbols.jsx';
 import {
@@ -389,200 +390,6 @@ function CreateDeckModal({ open, onClose, onCreate }) {
           </button>
         </div>
       </form>
-    </div>,
-    document.body
-  );
-}
-
-function ProxySheetModal({ open, deck, getCard, ownedMap, onClose }) {
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'missing' | 'proxy'
-  const [includeSideboard, setIncludeSideboard] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    const onAfterPrint = () => document.body.classList.remove('printing-proxies');
-    window.addEventListener('afterprint', onAfterPrint);
-    return () => {
-      window.removeEventListener('afterprint', onAfterPrint);
-      document.body.classList.remove('printing-proxies');
-    };
-  }, [open]);
-
-  const counts = useMemo(() => {
-    if (!deck) return { all: 0, missing: 0, proxy: 0 };
-    let all = 0;
-    let missing = 0;
-    let proxy = 0;
-    for (const c of deck.cards || []) {
-      if (!includeSideboard && c.board === 'sideboard') continue;
-      const qty = c.qty || 1;
-      all += qty;
-      const have = ownedMap?.[c.name] || 0;
-      if (qty > have) missing += qty - have;
-      if (c.proxy) proxy += qty;
-    }
-    return { all, missing, proxy };
-  }, [deck, ownedMap, includeSideboard]);
-
-  const cardsToPrint = useMemo(() => {
-    if (!deck) return [];
-    const list = [];
-    for (const c of deck.cards || []) {
-      if (!includeSideboard && c.board === 'sideboard') continue;
-      const qty = c.qty || 1;
-      let copies = 0;
-      if (filterMode === 'all') {
-        copies = qty;
-      } else if (filterMode === 'missing') {
-        const have = ownedMap?.[c.name] || 0;
-        copies = Math.max(0, qty - have);
-      } else if (filterMode === 'proxy') {
-        copies = c.proxy ? qty : 0;
-      }
-      if (copies <= 0) continue;
-      const card = getCard(c.name);
-      for (let i = 0; i < copies; i++) {
-        list.push({ key: `${c.board}-${c.name}-${i}`, name: c.name, card });
-      }
-    }
-    return list;
-  }, [deck, getCard, ownedMap, filterMode, includeSideboard]);
-
-  if (!open || !deck) return null;
-
-  const MAX_CARDS = 108;
-  const displayed = cardsToPrint.slice(0, MAX_CARDS);
-  const omittedCount = Math.max(0, cardsToPrint.length - displayed.length);
-
-  const handlePrint = () => {
-    if (!displayed.length) return;
-    document.body.classList.add('printing-proxies');
-    setTimeout(() => {
-      try {
-        window.print();
-      } catch {
-        document.body.classList.remove('printing-proxies');
-      }
-    }, 60);
-  };
-
-  return createPortal(
-    <div
-      id="vellum-print-sheet"
-      className="fixed inset-0 z-[115] flex items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-[2px]"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Printable proxy sheet for ${deck.name}`}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="proxy-sheet-shell animate-modal w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl bg-[var(--surface)] border border-[var(--line)] overflow-hidden"
-        style={{ boxShadow: 'var(--shadow-float)' }}
-      >
-        <div className="proxy-no-print flex flex-wrap items-start justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[var(--line)]">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[18px] font-semibold tracking-[-0.02em] truncate">
-              Proxy Sheet · {deck.name}
-            </h2>
-            <p className="text-[12px] text-[var(--ink-muted)] mt-0.5 font-mono-num">
-              {displayed.length} card{displayed.length === 1 ? '' : 's'} · 63×88mm (3×3 per page) · Print at 100% scale
-              {omittedCount > 0 ? ` · ${omittedCount} omitted` : ''}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
-            aria-label="Close proxy sheet"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="proxy-no-print flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3 border-b border-[var(--line)] bg-[var(--bg)]/50">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              ['all', `All (${counts.all})`],
-              ['missing', `Missing (${counts.missing})`],
-              ['proxy', `Proxy-Tagged (${counts.proxy})`],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setFilterMode(id)}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  filterMode === id
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'border border-[var(--line-strong)] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ink-secondary)] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeSideboard}
-                onChange={(e) => setIncludeSideboard(e.target.checked)}
-                className="accent-[var(--ink)]"
-              />
-              Include sideboard
-            </label>
-            <button
-              type="button"
-              disabled={!displayed.length}
-              onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
-            </button>
-          </div>
-        </div>
-
-        <div className="proxy-grid-scroll flex-1 overflow-y-auto p-4 sm:p-6 bg-[var(--bg)]">
-          {displayed.length === 0 ? (
-            <div className="py-12 text-center space-y-3">
-              <p className="text-[13.5px] text-[var(--ink-secondary)]">
-                {filterMode === 'missing'
-                  ? 'You already own every card in this selection.'
-                  : filterMode === 'proxy'
-                  ? 'No cards in this deck are flagged as Proxy yet.'
-                  : 'This deck has no cards yet.'}
-              </p>
-              {filterMode !== 'all' && counts.all > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setFilterMode('all')}
-                  className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium cursor-pointer"
-                >
-                  Show All {counts.all} Cards
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="proxy-grid grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-w-[680px] mx-auto">
-              {displayed.map((item) => (
-                <div
-                  key={item.key}
-                  className="proxy-card aspect-[63/88] border border-dashed border-[#999] overflow-hidden bg-white"
-                >
-                  <CardArtwork
-                    card={item.card}
-                    variant="normal"
-                    loading="eager"
-                    className="w-full h-full"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
     </div>,
     document.body
   );
@@ -1724,6 +1531,7 @@ const ANY_NUMBER_CARDS = new Set([
         getCard={getCard}
         ownedMap={ownedMap}
         onClose={() => setProxySheetOpen(false)}
+        onNotify={onNotify}
       />
       <CardHoverPreview preview={hoverPreview} />
       <PrintPickerModal

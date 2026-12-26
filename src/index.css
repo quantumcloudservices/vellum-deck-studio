@@ -665,23 +665,18 @@
     overflow: visible !important;
     max-height: none !important;
     padding: 0 !important;
+    background: #ffffff !important;
+    display: block !important;
   }
-  body.printing-proxies #vellum-print-sheet .proxy-grid {
-    display: grid !important;
-    grid-template-columns: repeat(3, 63mm) !important;
-    gap: 1.5mm !important;
-    justify-content: center !important;
-  }
-  body.printing-proxies #vellum-print-sheet .proxy-card {
-    width: 63mm !important;
-    height: 88mm !important;
-    border: 0.3mm dashed #999999 !important;
-    border-radius: 0 !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
+  body.printing-proxies #vellum-print-sheet .proxy-page-preview {
+    max-width: none !important;
+    width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
   }
   @page {
-    size: letter portrait;
-    margin: 6mm;
+    size: auto;
+    margin: 0;
   }
 }
