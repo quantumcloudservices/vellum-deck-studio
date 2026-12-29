@@ -1,9 +1,34 @@
 // Single source of truth for Vellum Deck Studio versioned release notes.
 // Bump APP_VERSION and prepend a new entry whenever deploying user-facing changes.
 
-export const APP_VERSION = '1.8.4';
+export const APP_VERSION = '1.9.0';
 
 export const CHANGELOG = [
+  {
+    version: '1.9.0',
+    date: 'Dec 29, 2026',
+    title: 'Public Trade Binders & Sell Catalogs',
+    summary:
+      'Create multiple shareable Trade Binders, Sell Catalogs, and Trade & Sell storefronts inside Trade List—open to anyone with a link (no Vellum login required) with custom organization, sorting, and top-3 market values.',
+    changes: [
+      {
+        type: 'new',
+        text: 'Multi-Catalog Studio in Trade List: Manage multiple Trade Binders, Sell Catalogs, or Trade & Sell lists with custom slugs (#catalog=<slug>), contact/payment info, source binders, individual collection card picker, custom sections, ↑/↓ card ordering, per-card notes, and decimal-safe custom asking price overrides.',
+      },
+      {
+        type: 'new',
+        text: 'Standalone Public Storefront: Visitors without an account land directly on a clean storefront (no login wall or sidebar) with live exact-print Scryfall hydration, visitor re-group/re-sort/filter controls, Grid ↔ Market Table views, tilted Card Quick View, and an Inquiry Cart with copyable formatted messages.',
+      },
+      {
+        type: 'new',
+        text: 'Top 3 Markets & Dual Link Sharing: Compare TCGplayer USD Market, Cardmarket EU Trend (real EUR snapshot where available with partial-coverage disclosure), and Card Kingdom illustrative retail est. (×1.12) with exact-print vendor links. Publish live Firestore links (#catalog=<slug>) or share self-contained #trade= Snapshot Links offline.',
+      },
+      {
+        type: 'improved',
+        text: 'Cloud Security & Backups: Added read-only publicCatalogs/{slug} Firestore rules (listing disabled, owner-only writes, payload validation) and persisted tradeCatalogs across cloud sync, IndexedDB mirror, and JSON vault backups.',
+      },
+    ],
+  },
   {
     version: '1.8.4',
     date: 'Dec 26, 2026',

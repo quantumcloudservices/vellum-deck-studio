@@ -203,6 +203,7 @@ export function buildVaultBackup(account, state) {
       state?.printPrefs && typeof state.printPrefs === 'object'
         ? state.printPrefs
         : {},
+    tradeCatalogs: Array.isArray(state?.tradeCatalogs) ? state.tradeCatalogs : [],
     customCatalog:
       state?.customCatalog && typeof state.customCatalog === 'object'
         ? state.customCatalog
@@ -236,6 +237,7 @@ export function parseVaultBackup(jsonText) {
           parsed.printPrefs && typeof parsed.printPrefs === 'object' && !Array.isArray(parsed.printPrefs)
             ? parsed.printPrefs
             : {},
+        tradeCatalogs: Array.isArray(parsed.tradeCatalogs) ? parsed.tradeCatalogs : [],
         customCatalog:
           parsed.customCatalog && typeof parsed.customCatalog === 'object' && !Array.isArray(parsed.customCatalog)
             ? parsed.customCatalog

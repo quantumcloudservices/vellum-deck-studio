@@ -65,7 +65,8 @@ import {
   setActiveAccountId,
 } from './services/accountService.js';
 import { OverviewView } from './views/OverviewView.jsx';
-import { decodeTradePayload } from './services/tradeShare.js';
+import { decodeTradePayload, parseCatalogHash } from './services/tradeShare.js';
+import { fetchPublicCatalog } from './services/catalogService.js';
 import { LandingView } from './views/LandingView.jsx';
 
 const CollectionView = lazy(() => import('./views/CollectionView.jsx').then((m) => ({ default: m.CollectionView })));
@@ -78,6 +79,7 @@ const BuyListView = lazy(() => import('./views/BuyListView.jsx').then((m) => ({ 
 const AtlasView = lazy(() => import('./views/AtlasView.jsx').then((m) => ({ default: m.AtlasView })));
 const AccountView = lazy(() => import('./views/AccountView.jsx').then((m) => ({ default: m.AccountView })));
 const CommunityView = lazy(() => import('./views/CommunityView.jsx').then((m) => ({ default: m.CommunityView })));
+const PublicCatalogView = lazy(() => import('./components/trade/PublicCatalogView.jsx').then((m) => ({ default: m.PublicCatalogView })));
 import {
   subscribeMyFriendships,
   subscribeMyTradeProposals,
@@ -198,17 +200,19 @@ export default function App() {
 
   const initial = useMemo(() => loadAccountVault(activeAccountId) || loadPersistedState(), []);
   const initialShared = useMemo(() => decodeTradePayload(window.location.hash), []);
+  const initialCatalogSlug = useMemo(() => parseCatalogHash(window.location.hash), []);
   const initialSharedDeck = useMemo(() => decodeDeckPayload(window.location.hash), []);
   const hasDirectEntryHash = useMemo(() => {
     const h = window.location.hash;
     return Boolean(
+      initialCatalogSlug ||
       parseInviteHash(h) ||
       h.startsWith('#friend=') ||
       ['#scan', '#brew', '#collection', '#atlas', '#account', '#community'].includes(h)
     );
-  }, []);
+  }, [initialCatalogSlug]);
   const initialRoute = useMemo(() => {
-    if (initialShared) return 'tradelist';
+    if (initialCatalogSlug || initialShared) return 'tradelist';
     if (initialSharedDeck) return 'decks';
     const h = window.location.hash;
     if (parseInviteHash(h)) return 'playtest';
@@ -222,7 +226,7 @@ export default function App() {
       return initial.lastView;
     }
     return 'overview';
-  }, [initialShared, initialSharedDeck, initial]);
+  }, [initialCatalogSlug, initialShared, initialSharedDeck, initial]);
 
   const [view, setView] = useState(initialRoute);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -232,8 +236,12 @@ export default function App() {
     () => window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true
   );
   const [sharedTrade, setSharedTrade] = useState(initialShared);
+  const [sharedCatalogSlug, setSharedCatalogSlug] = useState(initialCatalogSlug);
+  const [sharedCatalog, setSharedCatalog] = useState(null);
+  const [sharedCatalogStatus, setSharedCatalogStatus] = useState(initialCatalogSlug ? 'loading' : 'idle');
   const [sharedDeck, setSharedDeck] = useState(initialSharedDeck);
   const [printPrefs, setPrintPrefs] = useState(initial?.printPrefs ?? {});
+  const [tradeCatalogs, setTradeCatalogs] = useState(initial?.tradeCatalogs ?? []);
   const [darkMode, setDarkMode] = useState(initial?.darkMode ?? false);
   const [currency, setCurrency] = useState(initial?.currency ?? 'USD');
   const [binders, setBinders] = useState(initial?.binders ?? INITIAL_BINDERS);
@@ -363,6 +371,7 @@ export default function App() {
         if (Array.isArray(mirrored.atlasDecks)) setAtlasDecks(mirrored.atlasDecks);
         if (mirrored.atlasLoadedState && typeof mirrored.atlasLoadedState === 'object') setAtlasLoadedState(mirrored.atlasLoadedState);
         if (mirrored.printPrefs && typeof mirrored.printPrefs === 'object') setPrintPrefs(mirrored.printPrefs);
+        if (Array.isArray(mirrored.tradeCatalogs)) setTradeCatalogs(mirrored.tradeCatalogs);
         if (mirrored.customCatalog && typeof mirrored.customCatalog === 'object') setCustomCatalog(mirrored.customCatalog);
       })
       .catch(() => {});
@@ -386,13 +395,14 @@ export default function App() {
       atlasDecks,
       atlasLoadedState,
       printPrefs,
+      tradeCatalogs,
       customCatalog,
       lastView: view,
     });
     if (res?.quotaExceeded) {
       notify('Local storage full — export a Vault Backup (.json) from Accounts to avoid losing changes!');
     }
-  }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, printPrefs, customCatalog, view]);
+  }, [activeAccountId, darkMode, currency, binders, collection, decks, wishlist, atlasPool, atlasDecks, atlasLoadedState, printPrefs, tradeCatalogs, customCatalog, view]);
 
   // Subscribe to Firebase Spark auth state + complete mobile redirect sign-in
   useEffect(() => {
@@ -479,6 +489,7 @@ export default function App() {
         })();
       }
     }
+    if (Array.isArray(data.tradeCatalogs)) setTradeCatalogs(data.tradeCatalogs);
     if (typeof data.darkMode === 'boolean') setDarkMode(data.darkMode);
     if (data.currency === 'USD' || data.currency === 'EUR') setCurrency(data.currency);
     if (data.updatedAt) setLastSyncedAt(data.updatedAt);
@@ -664,6 +675,7 @@ export default function App() {
           atlasDecks,
           atlasLoadedState,
           printPrefs,
+          tradeCatalogs,
           profile: {
             displayName: firebaseUser.displayName,
             email: firebaseUser.email,
@@ -689,6 +701,7 @@ export default function App() {
     atlasDecks,
     atlasLoadedState,
     printPrefs,
+    tradeCatalogs,
   ]);
 
   const handleToggleAutoSync = (enabled) => {
@@ -813,6 +826,7 @@ export default function App() {
       setAtlasDecks([]);
       setAtlasLoadedState({});
       setPrintPrefs({});
+      setTradeCatalogs([]);
       setCustomCatalog({});
       setActiveDeckId(null);
       setOnboardingPrompt(null);
@@ -831,6 +845,7 @@ export default function App() {
               atlasPool: [],
               atlasDecks: [],
               atlasLoadedState: {},
+              tradeCatalogs: [],
               profile: { displayName: firebaseUser.displayName, email: firebaseUser.email },
             });
             setLastSyncedAt(ts);
@@ -902,6 +917,7 @@ export default function App() {
         atlasDecks,
         atlasLoadedState,
         printPrefs,
+        tradeCatalogs,
         profile: {
           displayName: firebaseUser.displayName,
           email: firebaseUser.email,
@@ -953,6 +969,7 @@ export default function App() {
       atlasDecks,
       atlasLoadedState,
       printPrefs,
+      tradeCatalogs,
       customCatalog,
     });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -980,6 +997,7 @@ export default function App() {
       atlasDecks: ad,
       atlasLoadedState: als,
       printPrefs: pp,
+      tradeCatalogs: tc,
       customCatalog: cat,
     } = res.data;
     if (bnd.length) setBinders(bnd);
@@ -990,6 +1008,7 @@ export default function App() {
     setAtlasDecks(ad || []);
     setAtlasLoadedState(als || {});
     if (pp && typeof pp === 'object') setPrintPrefs(pp);
+    if (Array.isArray(tc)) setTradeCatalogs(tc);
     setCustomCatalog((prev) => ({ ...prev, ...cat }));
     if (dks[0]?.id) setPlaytestDeckId(dks[0].id);
     notify(`Restored vault backup (${col.length} entries, ${dks.length} decks, ${(ad || []).length} Atlas decks)`);
@@ -1012,6 +1031,7 @@ export default function App() {
       setAtlasDecks(saved.atlasDecks ?? []);
       setAtlasLoadedState(saved.atlasLoadedState ?? {});
       setPrintPrefs(saved.printPrefs ?? {});
+      setTradeCatalogs(Array.isArray(saved.tradeCatalogs) ? saved.tradeCatalogs : []);
       setCustomCatalog(saved.customCatalog ?? {});
       setPlaytestDeckId(saved.decks?.[0]?.id || null);
     } else {
@@ -1027,6 +1047,7 @@ export default function App() {
       setAtlasDecks([]);
       setAtlasLoadedState({});
       setPrintPrefs({});
+      setTradeCatalogs([]);
       setCustomCatalog({});
       setPlaytestDeckId(null);
     }
@@ -1059,12 +1080,54 @@ export default function App() {
     setAccounts(nextList);
   }, []);
 
+  // Fetch live public catalog from Firestore when visiting #catalog=<slug>
+  useEffect(() => {
+    if (!sharedCatalogSlug) {
+      setSharedCatalog(null);
+      setSharedCatalogStatus('idle');
+      return;
+    }
+    let alive = true;
+    setSharedCatalogStatus('loading');
+    setSharedCatalog(null);
+    fetchPublicCatalog(sharedCatalogSlug)
+      .then((cat) => {
+        if (!alive) return;
+        if (cat && (cat.isPublic || cat.ownerUid === firebaseUser?.uid)) {
+          setSharedCatalog(cat);
+          setSharedCatalogStatus('ready');
+        } else {
+          setSharedCatalogStatus('missing');
+        }
+      })
+      .catch((err) => {
+        if (!alive) return;
+        if (err?.code === 'permission-denied') {
+          setSharedCatalogStatus('missing');
+        } else {
+          setSharedCatalogStatus('error');
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [sharedCatalogSlug, firebaseUser?.uid]);
+
   // React to share & deep-link hashes dynamically
   useEffect(() => {
     const onHash = () => {
       const h = window.location.hash;
+      const catalogSlug = parseCatalogHash(h);
+      if (catalogSlug) {
+        setSharedCatalogSlug(catalogSlug);
+        setSharedTrade(null);
+        return;
+      }
       const decoded = decodeTradePayload(h);
       if (decoded) {
+        setSharedCatalogSlug(null);
+        setSharedCatalog(null);
+        setSharedCatalogStatus('idle');
         setSharedTrade(decoded);
         setView('tradelist');
         return;
@@ -2589,8 +2652,124 @@ export default function App() {
     return base;
   }, [atlasPlaytestDeck, sharedDeck, decks]);
 
+  const handleExitPublicCatalog = useCallback(() => {
+    setSharedCatalogSlug(null);
+    setSharedCatalog(null);
+    setSharedCatalogStatus('idle');
+    setSharedTrade(null);
+    if (window.location.hash.startsWith('#catalog=') || window.location.hash.startsWith('#trade=')) {
+      history.replaceState(null, '', window.location.pathname);
+    }
+    setView(firebaseUser || guestEntered ? 'tradelist' : 'overview');
+  }, [firebaseUser, guestEntered]);
+
+  const handleCreateOwnCatalogFromPublic = useCallback(() => {
+    setSharedCatalogSlug(null);
+    setSharedCatalog(null);
+    setSharedCatalogStatus('idle');
+    setSharedTrade(null);
+    if (window.location.hash.startsWith('#catalog=') || window.location.hash.startsWith('#trade=')) {
+      history.replaceState(null, '', window.location.pathname);
+    }
+    setAccountInitialTab('signup');
+    setGuestEntered(true);
+    setView(firebaseUser ? 'tradelist' : 'account');
+  }, [firebaseUser]);
+
   const hideAppChrome = view === 'playtest' && inCombatMode;
-  const showLanding = !firebaseUser && !guestEntered && !sharedTrade && !sharedDeck && !hasDirectEntryHash;
+  const showStandalonePublicCatalog = Boolean(sharedCatalogSlug || (sharedTrade && !firebaseUser && !guestEntered));
+  const showLanding = !firebaseUser && !guestEntered && !sharedTrade && !sharedCatalogSlug && !sharedDeck && !hasDirectEntryHash;
+
+  if (showStandalonePublicCatalog) {
+    const activePublicCatalog = sharedCatalogSlug ? sharedCatalog : sharedTrade;
+    return (
+      <>
+        {sharedCatalogSlug && (sharedCatalogStatus === 'loading' || sharedCatalogStatus === 'idle') ? (
+          <div className="min-h-screen flex flex-col items-center justify-center gap-3 px-4 bg-[var(--bg)] text-[var(--ink)]">
+            <VellumMark className="w-8 h-8 opacity-75 animate-pulse" />
+            <p className="text-[13px] text-[var(--ink-secondary)]">Loading public catalog…</p>
+          </div>
+        ) : sharedCatalogSlug && (sharedCatalogStatus === 'missing' || sharedCatalogStatus === 'error') ? (
+          <div className="min-h-screen flex items-center justify-center px-4 bg-[var(--bg)] text-[var(--ink)]">
+            <div className="vellum-panel max-w-md w-full rounded-3xl p-7 text-center space-y-4">
+              <div className="w-11 h-11 rounded-2xl bg-[var(--surface-subtle)] inline-flex items-center justify-center mx-auto">
+                <VellumMark className="w-6 h-6 text-[var(--ink)]" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-[20px] font-semibold tracking-[-0.02em]">
+                  {sharedCatalogStatus === 'error' ? 'Could not load catalog' : 'Catalog unavailable'}
+                </h1>
+                <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">
+                  {sharedCatalogStatus === 'error'
+                    ? 'A network error interrupted loading this live catalog. Try refreshing in a moment.'
+                    : 'This link may have been unpublished, renamed, or deleted by its owner.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {sharedCatalogStatus === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const slug = sharedCatalogSlug;
+                      setSharedCatalogSlug(null);
+                      setTimeout(() => setSharedCatalogSlug(slug), 0);
+                    }}
+                    className="px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExitPublicCatalog}
+                  className="px-4 py-2 rounded-full border border-[var(--line-strong)] text-[12.5px] font-medium hover:bg-[var(--surface-subtle)] cursor-pointer"
+                >
+                  Open Vellum
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateOwnCatalogFromPublic}
+                  className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12.5px] font-medium hover:opacity-90 cursor-pointer"
+                >
+                  Create Free Catalog
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center bg-[var(--bg)]">
+                <VellumMark className="w-8 h-8 text-[var(--ink)] opacity-60 animate-pulse" />
+              </div>
+            }
+          >
+            <PublicCatalogView
+              catalog={activePublicCatalog}
+              getCard={getCard}
+              standalone={true}
+              isSignedIn={Boolean(firebaseUser)}
+              darkMode={darkMode}
+              onToggleDark={() => setDarkMode((d) => !d)}
+              onExit={handleExitPublicCatalog}
+              onCreateOwnCatalog={handleCreateOwnCatalogFromPublic}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
+        {toast && (
+          <div
+            className="animate-modal fixed top-[calc(env(safe-area-inset-top,0px)+64px)] lg:top-auto lg:bottom-6 right-4 lg:right-6 left-4 lg:left-auto z-50 pointer-events-none inline-flex items-center justify-center lg:justify-start gap-2 px-4 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-medium"
+            style={{ boxShadow: 'var(--shadow-float)' }}
+            role="status"
+          >
+            <Check className="w-3.5 h-3.5" />
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
 
   if (showLanding && !authReady) {
     return (
@@ -3176,14 +3355,12 @@ export default function App() {
             collection={collection}
             binders={binders}
             getCard={getCard}
+            firebaseUser={firebaseUser}
+            firebaseConfigured={Boolean(firebaseConfig)}
+            tradeCatalogs={tradeCatalogs}
+            onSaveTradeCatalogs={setTradeCatalogs}
             sharedSnapshot={sharedTrade}
-            onExitShared={() => {
-              setSharedTrade(null);
-              if (window.location.hash.startsWith('#trade=')) {
-                history.replaceState(null, '', window.location.pathname);
-              }
-              setView('overview');
-            }}
+            onExitShared={handleExitPublicCatalog}
             onOpenCommunityTrades={() => {
               setCommunityInitialTab('trades');
               setView('community');
